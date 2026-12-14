@@ -15,16 +15,16 @@ pub enum DrawOption {
     AllInAction,
     /// [DrawOption::ForceDoubleOnly] ensures that there are only full valid double matches with 4 player
     /// That implies some byes
-    /// For 3 players short -> 1 byes
+    /// For 3 players short -> 1 bye
     /// For 2 players short -> 2 byes
-    /// For 1 player short -> 3 bye
+    /// For 1 player short -> 3 byes
     ForceDoubleOnly,
     /// [DrawOption::ValidCompositionsOnly] ensures that only valid table tennis matches can take place
     /// In other words: A double have to be played with 4 players
     /// That implies some byes
     /// For 3 players short -> 1 bye
     /// For 2 players short -> there is one single match
-    /// For 1 player short -> there are one single match and 1 bye
+    /// For 1 player short -> 3 byes
     ValidCompositionsOnly,
 }
 
