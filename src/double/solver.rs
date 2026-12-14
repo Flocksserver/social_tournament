@@ -5,8 +5,10 @@
 //! number of players is not divisible by 4. The solver uses simulated annealing on the whole
 //! schedule: one move swaps two players of the same round. The cost function counts every
 //! repeated encounter (partner or opponent) and penalizes an unfair distribution of byes,
-//! single matches and solo roles. Afterwards the partners inside each full group are chosen
-//! so that partners repeat as rarely as possible.
+//! single matches and solo roles. If encounters still repeat, a large neighborhood search
+//! rebuilds three rounds at a time with an exact backtracking search, which removes the last
+//! repetitions the annealing gets stuck with. Afterwards the partners inside each full group
+//! are chosen so that partners repeat as rarely as possible.
 //!
 //! The solver is deterministic (fixed seed) and does not depend on a clock, so it runs on
 //! `wasm32-unknown-unknown` as well.
@@ -21,6 +23,11 @@ const START_TEMPERATURE: f64 = 0.5;
 const END_TEMPERATURE: f64 = 0.02;
 /// Attempts to find a player that is part of a repeated encounter before a random one is taken.
 const FOCUS_ATTEMPTS: usize = 8;
+/// Total number of search steps of the large neighborhood search (no clock in wasm).
+const LNS_NODE_BUDGET: usize = 2_000_000;
+const LNS_NODES_PER_ATTEMPT: usize = 150_000;
+/// Number of rounds that are rebuilt together.
+const LNS_ROUNDS: usize = 3;
 /// Weight of the fairness penalty for special roles (bye, single match, solo in a double).
 const ROLE_WEIGHT: i64 = 2;
 /// Weight of a repeated partnership compared to a repeated opponent.
@@ -395,6 +402,191 @@ fn anneal(schedule: &mut Schedule, target: i64, rng: &mut Rng) -> (Vec<Vec<usize
     (best, best_cost)
 }
 
+/// Adds (`value = 1`) or removes (`value = -1`) the encounters of the full groups of a round.
+fn count_full_groups(schedule: &mut Schedule, round: usize, value: i64) {
+    for g in 0..schedule.layout.len() {
+        if schedule.layout[g] != GroupKind::Full {
+            continue;
+        }
+        for i in 0..4 {
+            for j in (i + 1)..4 {
+                let (a, b) = (schedule.slots[round][g * 4 + i], schedule.slots[round][g * 4 + j]);
+                schedule.encounters.add(a, b, value);
+            }
+        }
+    }
+}
+
+/// Bit set of players, used by the exact search.
+type Bits = Vec<u64>;
+
+fn has_bit(bits: &[u64], i: usize) -> bool {
+    bits[i / 64] & (1 << (i % 64)) != 0
+}
+
+fn ones(bits: &[u64]) -> impl Iterator<Item = usize> + '_ {
+    bits.iter().enumerate().flat_map(|(w, &word)| {
+        (0..64).filter(move |b| word & (1 << b) != 0).map(move |b| w * 64 + b)
+    })
+}
+
+/// Searches partitions of the `free` players into groups of four players that are pairwise
+/// `compatible`. Calls `found` for every partition until it returns true. Gives up after
+/// `limit` steps. Returns true if `found` accepted a partition.
+fn search_groups(compatible: &[Bits], free: &mut Bits, groups: &mut Vec<[usize; 4]>, nodes: &mut usize, limit: usize, found: &mut dyn FnMut(&[[usize; 4]], &mut usize) -> bool) -> bool {
+    // most constrained player first
+    let degree = |p: usize, free: &Bits| -> u32 { compatible[p].iter().zip(free).map(|(c, f)| (c & f).count_ones()).sum() };
+    let p = match ones(free).min_by_key(|&p| degree(p, free)) {
+        None => return found(groups, nodes),
+        Some(p) => p,
+    };
+    free[p / 64] &= !(1 << (p % 64));
+    let candidates: Vec<usize> = ones(free).filter(|&q| has_bit(&compatible[p], q)).collect();
+    if candidates.len() >= 3 {
+        for (i, &a) in candidates.iter().enumerate() {
+            for (j, &b) in candidates.iter().enumerate().skip(i + 1) {
+                if !has_bit(&compatible[a], b) {
+                    continue;
+                }
+                for &c in candidates.iter().skip(j + 1) {
+                    if !has_bit(&compatible[a], c) || !has_bit(&compatible[b], c) {
+                        continue;
+                    }
+                    *nodes += 1;
+                    if *nodes > limit {
+                        free[p / 64] |= 1 << (p % 64);
+                        return false;
+                    }
+                    for q in [a, b, c] {
+                        free[q / 64] &= !(1 << (q % 64));
+                    }
+                    groups.push([p, a, b, c]);
+                    if search_groups(compatible, free, groups, nodes, limit, found) {
+                        return true;
+                    }
+                    groups.pop();
+                    for q in [a, b, c] {
+                        free[q / 64] |= 1 << (q % 64);
+                    }
+                }
+            }
+        }
+    }
+    free[p / 64] |= 1 << (p % 64);
+    false
+}
+
+/// Finds `count` partitions into groups that share no pair with each other.
+fn search_rounds(compatible: &[Bits], count: usize, nodes: &mut usize, limit: usize, result: &mut Vec<Vec<[usize; 4]>>) -> bool {
+    if count == 0 {
+        return true;
+    }
+    let m = compatible.len();
+    let mut free = vec![0u64; m.div_ceil(64)];
+    (0..m).for_each(|i| free[i / 64] |= 1 << (i % 64));
+    let mut groups = Vec::with_capacity(m / 4);
+    search_groups(compatible, &mut free, &mut groups, nodes, limit, &mut |found, nodes| {
+        let mut rest = compatible.to_vec();
+        for g in found {
+            for &a in g {
+                for &b in g {
+                    rest[a][b / 64] &= !(1 << (b % 64));
+                }
+            }
+        }
+        result.push(found.to_vec());
+        if search_rounds(&rest, count - 1, nodes, limit, result) {
+            return true;
+        }
+        result.pop();
+        false
+    })
+}
+
+/// Tries to rebuild the full groups of the given rounds (one or two) so that nobody in them
+/// meets someone again, given all other rounds. This is an exact backtracking search limited
+/// to `node_limit` steps. On success the rounds are replaced, otherwise they stay as they were.
+fn rebuild(schedule: &mut Schedule, rounds: &[usize], rng: &mut Rng, node_limit: usize) -> (bool, usize) {
+    let full_groups: Vec<usize> = (0..schedule.layout.len()).filter(|&g| schedule.layout[g] == GroupKind::Full).collect();
+    if full_groups.is_empty() {
+        return (false, 0);
+    }
+    let players_of = |schedule: &Schedule, r: usize| -> Vec<usize> {
+        let mut p: Vec<usize> = full_groups.iter().flat_map(|g| schedule.slots[r][g * 4..g * 4 + 4].to_vec()).collect();
+        p.sort_unstable();
+        p
+    };
+    let mut players = players_of(schedule, rounds[0]);
+    // with byes or single matches the rounds may contain different players
+    if rounds.iter().any(|&r| players_of(schedule, r) != players) {
+        return (false, 0);
+    }
+    for i in (1..players.len()).rev() {
+        players.swap(i, rng.below(i + 1));
+    }
+    rounds.iter().for_each(|&r| count_full_groups(schedule, r, -1));
+    let words = players.len().div_ceil(64);
+    let compatible: Vec<Bits> = players.iter().map(|&a| {
+        let mut bits = vec![0u64; words];
+        for (j, &b) in players.iter().enumerate() {
+            if a != b && schedule.encounters.get(a, b) == 0 {
+                bits[j / 64] |= 1 << (j % 64);
+            }
+        }
+        bits
+    }).collect();
+
+    let mut result: Vec<Vec<[usize; 4]>> = Vec::new();
+    let mut nodes = 0;
+    let success = search_rounds(&compatible, rounds.len(), &mut nodes, node_limit, &mut result);
+    if success {
+        for (&r, groups) in rounds.iter().zip(&result) {
+            for (g, group) in full_groups.iter().zip(groups) {
+                for (k, &idx) in group.iter().enumerate() {
+                    schedule.slots[r][g * 4 + k] = players[idx];
+                }
+            }
+        }
+    }
+    rounds.iter().for_each(|&r| count_full_groups(schedule, r, 1));
+    (success, nodes)
+}
+
+/// Large neighborhood search after the annealing: some rounds that contain repeated
+/// encounters are rebuilt together with random other rounds by an exact search. Rebuilding a
+/// single round is not enough in hard cases, the other rounds lock its structure.
+fn rebuild_rounds(schedule: &mut Schedule, target: i64, rng: &mut Rng) -> (Vec<Vec<usize>>, i64) {
+    let rounds = schedule.slots.len();
+    let mut best_cost = schedule.cost();
+    let mut best = schedule.slots.clone();
+    let mut spent = 0;
+    while spent < LNS_NODE_BUDGET && best_cost > target && rounds > 0 {
+        let mut chosen: Vec<usize> = (0..rounds)
+            .filter(|&r| schedule.movable.iter().any(|&s| schedule.has_repeated_encounter(r, s)))
+            .collect();
+        for i in (1..chosen.len()).rev() {
+            chosen.swap(i, rng.below(i + 1));
+        }
+        chosen.truncate(LNS_ROUNDS);
+        while chosen.len() < LNS_ROUNDS.min(rounds) {
+            let r = rng.below(rounds);
+            if !chosen.contains(&r) {
+                chosen.push(r);
+            }
+        }
+        let (ok, nodes) = rebuild(schedule, &chosen, rng, LNS_NODES_PER_ATTEMPT);
+        spent += nodes.max(1);
+        if ok {
+            let cost = schedule.cost();
+            if cost < best_cost {
+                best_cost = cost;
+                best = schedule.slots.clone();
+            }
+        }
+    }
+    (best, best_cost)
+}
+
 /// The three ways to split a group of four into two doubles.
 const SPLITS: [[usize; 4]; 3] = [[0, 1, 2, 3], [0, 2, 1, 3], [0, 3, 1, 2]];
 
@@ -483,7 +675,15 @@ pub(crate) fn solve(number_of_players: usize, number_of_rounds: usize, option: &
     let mut rng = Rng(SEED);
     let mut schedule = Schedule::random(number_of_players, number_of_rounds, layout.clone(), &mut rng);
     let target = schedule.minimal_role_penalty();
-    let (slots, _cost) = anneal(&mut schedule, target, &mut rng);
+    let (mut slots, cost) = anneal(&mut schedule, target, &mut rng);
+
+    // A perfect schedule needs at most n - 1 encounters per player. The exact search only
+    // works if every round contains the same players, i.e. without byes and single matches.
+    let perfect_possible = 3 * number_of_rounds < number_of_players;
+    if cost > target && perfect_possible && layout.iter().all(|k| *k == GroupKind::Full) {
+        let mut schedule = Schedule::from_slots(number_of_players, layout.clone(), slots);
+        slots = rebuild_rounds(&mut schedule, target, &mut rng).0;
+    }
     let splits = choose_partners(number_of_players, &layout, &slots);
 
     slots.iter().enumerate().map(|(r, round)| {
@@ -593,6 +793,16 @@ mod tests {
     #[test]
     fn no_repetitions_when_easily_possible() {
         for (n, r) in [(24, 5), (32, 7), (64, 12), (100, 10)] {
+            let rounds = solve(n, r, &None);
+            let s = stats(n, &rounds);
+            assert_eq!(s.repeated_encounters, 0, "{} players, {} rounds", n, r);
+        }
+    }
+
+    #[test]
+    fn perfect_schedules_close_to_the_maximum_number_of_rounds() {
+        // annealing alone gets stuck with one repetition here, the round rebuilding fixes it
+        for (n, r) in [(24, 6), (44, 11)] {
             let rounds = solve(n, r, &None);
             let s = stats(n, &rounds);
             assert_eq!(s.repeated_encounters, 0, "{} players, {} rounds", n, r);

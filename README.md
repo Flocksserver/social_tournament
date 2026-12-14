@@ -87,8 +87,10 @@ DoubleMatch { double_a: (0, 7), double_b: (13, 21) }
 #### How the double tournament is drawn
 Drawing a double tournament is a variant of the [social golfer problem](https://www.csplib.org/Problems/prob010/):
 every round the players are split into groups of four and nobody should meet anybody twice.
-The library optimizes the whole schedule with simulated annealing (swapping two players of the same round)
-and then chooses the partners inside each group. As a result
+The library optimizes the whole schedule with simulated annealing (swapping two players of the same round).
+If players would still meet twice, three rounds at a time are rebuilt with an exact backtracking search
+(close to the maximum number of rounds this can take up to about two seconds).
+Finally the partners inside each group are chosen. As a result
 
 * players meet each other (as partner or opponent) as rarely as possible,
 * if repetitions cannot be avoided, a player meets someone once as partner and once as opponent instead of twice as opponent,
