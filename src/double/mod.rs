@@ -42,7 +42,7 @@ pub enum DrawOption {
 /// (as partner or opponent) as rarely as possible, partners repeat even more rarely and byes,
 /// single matches and solo roles are spread evenly over all players.
 pub(crate) fn draw_doubles(number_of_players: usize, number_of_rounds: usize, draw_option: Option<DrawOption>) -> Vec<Round> {
-    let option = if number_of_players % 4 == 0 {
+    let option = if number_of_players.is_multiple_of(4) {
         None
     } else {
         Some(draw_option.unwrap_or(DrawOption::AllInAction))
@@ -194,7 +194,7 @@ mod tests {
         assert_eq!(rounds.len(), number_of_rounds);
 
         rounds.iter().for_each(|r| {
-            assert_eq!(r.matches.len(), (number_of_players + 3) / 4);
+            assert_eq!(r.matches.len(), number_of_players.div_ceil(4));
             for i in 0..(number_of_players + 3) {
                 let fp = r.matches.iter().filter(|p| {
                     match p {
@@ -270,7 +270,7 @@ mod tests {
         assert_eq!(rounds.len(), number_of_rounds);
 
         rounds.iter().for_each(|r| {
-            assert_eq!(r.matches.len(), (number_of_players + 3) / 4);
+            assert_eq!(r.matches.len(), number_of_players.div_ceil(4));
             for i in 0..(number_of_players + 3) {
                 let fp = r.matches.iter().filter(|p| {
                     match p {
@@ -297,7 +297,7 @@ mod tests {
 
         rounds.iter().for_each(|r| {
             assert_eq!(r.matches.len(), ((number_of_players + 1) / 4) - 1);
-            assert_eq!(r.matches.len(), ((number_of_players + 3) / 4) - 1);
+            assert_eq!(r.matches.len(), number_of_players.div_ceil(4) - 1);
             // ghost player should not be in the games list
             let fp = r.matches.iter().filter(|p| {
                 match p {
@@ -379,7 +379,7 @@ mod tests {
         assert_eq!(rounds.len(), number_of_rounds);
 
         rounds.iter().for_each(|r| {
-            assert_eq!(r.matches.len(), ((number_of_players + 3) / 4) - 1);
+            assert_eq!(r.matches.len(), number_of_players.div_ceil(4) - 1);
             // ghost player should not be in the games list
             let fp = r.matches.iter().filter(|p| {
                 match p {
@@ -487,7 +487,7 @@ mod tests {
         assert_eq!(rounds.len(), number_of_rounds);
 
         rounds.iter().for_each(|r| {
-            assert_eq!(r.matches.len(), ((number_of_players + 3) / 4) - 1);
+            assert_eq!(r.matches.len(), number_of_players.div_ceil(4) - 1);
             // ghost player should not be in the games list
             let fp = r.matches.iter().filter(|p| {
                 match p {

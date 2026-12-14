@@ -10,7 +10,6 @@ use crate::Match::SingleMatch;
 /// `number_of_rounds` >= `number_of_players` the round robin is calculated one more round.
 /// For an odd number of players, the algorithm calculates with `number_of_players` + 1.
 /// So you have to make sure that the player who plays against the highest number has a bye.
-
 pub(crate) fn draw_singles(number_of_players: usize, number_of_rounds: usize) -> Vec<Round> {
     let round_robin_pairs = draw(number_of_players);
     let mut rounds: Vec<Round> = Vec::new();
@@ -70,7 +69,7 @@ mod tests {
         assert_eq!(rounds.len(), number_of_rounds);
 
         rounds.iter().for_each(|r| {
-            assert_eq!(r.matches.len(), (number_of_players + 1) / 2);
+            assert_eq!(r.matches.len(), number_of_players.div_ceil(2));
             for i in 0..(number_of_players + 1) {
                 let fp = r.matches.iter().filter(|p| {
                     match p {
