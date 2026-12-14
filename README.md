@@ -158,7 +158,7 @@ tournament.create_route_cards_pdf(Language::EN).unwrap();
 
 let pdf: Vec<u8> = tournament.pdf.unwrap();
 ```
-A sample pdf looks like [this](sample.pdf).
+A sample pdf looks like [this](https://github.com/Flocksserver/social_tournament/blob/master/sample.pdf).
 ## License
 
 Licensed under either of

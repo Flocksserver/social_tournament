@@ -1,11 +1,14 @@
 [package]
 name = "social_tournament"
-version = "0.5.2"
+version = "0.6.0"
 edition = "2021"
+rust-version = "1.87"
 authors = ["Marcel Kaufmann <flocksserver@gmail.com>"]
-description = "Libray to create a social double or single tournament."
+description = "Library to create a social double or single tournament."
+repository = "https://github.com/Flocksserver/social_tournament"
 license = "MIT OR Apache-2.0"
 keywords = ["tournament", "sport", "social", "double", "tabletennis"]
+exclude = ["sample.pdf", ".github", "Makefile", "*.iml"]
 
 [dependencies]
 round_robin_tournament = "0.3.1"
