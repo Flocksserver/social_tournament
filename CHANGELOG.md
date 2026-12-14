@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.7.0
+
+### New
+
+- Route cards for single tournaments: `create_route_cards_pdf` now works for
+  `TournamentConfig::Single` too.
+- Referee sheets for single and double tournaments: `create_referee_sheets_pdf` creates one
+  sheet per match with the round, the table, the players and fields for five sets, six
+  sheets on an A4 page.
+
+### Breaking changes
+
+- `Error::RouteCardsNotSupported` was removed, route cards are available for all tournaments.
+- Single tournaments with an odd number of players: the match against the placeholder player
+  (id `number_of_players`) is no longer part of the round. The player without a match has a
+  bye. Before, that match also took a table in `distribute`.
+
+### Fixes
+
+- Route cards show the sub-round ("Round 3-2") whenever a round needs more tables than
+  available. Before, this depended on an estimate that missed some cases, for example
+  38 players on 9 tables, so two matches showed the same round and table.
+- The examples for the single draw and the table distribution in the documentation show the
+  real output.
+
 ## 0.6.0
 
 ### Breaking changes
