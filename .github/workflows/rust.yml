@@ -27,3 +27,14 @@ jobs:
       run: cargo test --release --verbose
     - name: Build for wasm
       run: cargo build --release --target wasm32-unknown-unknown
+
+  msrv:
+
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+    - uses: dtolnay/rust-toolchain@1.88
+    - uses: Swatinem/rust-cache@v2
+    - name: Build with the minimum supported Rust version
+      run: cargo build --locked
