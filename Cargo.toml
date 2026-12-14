@@ -2,7 +2,7 @@
 name = "social_tournament"
 version = "0.6.0"
 edition = "2021"
-rust-version = "1.87"
+rust-version = "1.88"
 authors = ["Marcel Kaufmann <flocksserver@gmail.com>"]
 description = "Library to create a social double or single tournament."
 repository = "https://github.com/Flocksserver/social_tournament"
