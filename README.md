@@ -70,20 +70,20 @@ let rounds: Vec<Round> = tournament.rounds.unwrap();
 /*
 Creates:
 Round number: 0
-DoubleMatch { double_a: (4, 6), double_b: (11, 5) }
-DoubleMatch { double_a: (2, 9), double_b: (16, 0) }
-DoubleMatch { double_a: (13, 19), double_b: (1, 18) }
-DoubleMatch { double_a: (14, 15), double_b: (20, 10) }
-DoubleMatch { double_a: (23, 21), double_b: (22, 8) }
-DoubleMatch { double_a: (3, 12), double_b: (17, 7) }
+DoubleMatch { double_a: (22, 17), double_b: (6, 11) }
+DoubleMatch { double_a: (23, 3), double_b: (13, 18) }
+DoubleMatch { double_a: (21, 10), double_b: (20, 4) }
+DoubleMatch { double_a: (19, 2), double_b: (8, 0) }
+DoubleMatch { double_a: (5, 9), double_b: (15, 7) }
+DoubleMatch { double_a: (12, 16), double_b: (1, 14) }
 --------------
 Round number: 1
-DoubleMatch { double_a: (4, 8), double_b: (19, 17) }
-DoubleMatch { double_a: (1, 2), double_b: (14, 6) }
-DoubleMatch { double_a: (20, 12), double_b: (11, 16) }
-DoubleMatch { double_a: (9, 22), double_b: (15, 18) }
-DoubleMatch { double_a: (23, 5), double_b: (10, 3) }
-DoubleMatch { double_a: (0, 7), double_b: (13, 21) }
+DoubleMatch { double_a: (22, 18), double_b: (0, 12) }
+DoubleMatch { double_a: (23, 4), double_b: (7, 19) }
+DoubleMatch { double_a: (21, 11), double_b: (14, 5) }
+DoubleMatch { double_a: (20, 3), double_b: (9, 1) }
+DoubleMatch { double_a: (6, 10), double_b: (16, 8) }
+DoubleMatch { double_a: (13, 17), double_b: (2, 15) }
 --------------
 ...
 */
@@ -92,15 +92,34 @@ DoubleMatch { double_a: (0, 7), double_b: (13, 21) }
 #### How the double tournament is drawn
 Drawing a double tournament is a variant of the [social golfer problem](https://www.csplib.org/Problems/prob010/):
 every round the players are split into groups of four and nobody should meet anybody twice.
-The library optimizes the whole schedule with simulated annealing (swapping two players of the same round).
-If players would still meet twice, three rounds at a time are rebuilt with an exact backtracking search
-(close to the maximum number of rounds this can take up to about two seconds).
-Finally the partners inside each group are chosen. As a result
+The library combines two methods and keeps the better result:
+
+1. **Rotational construction.** The players are arranged as `3 x q` points plus a few fixed points
+   (dummy players for 3-player doubles, single matches or byes are always fixed points). Only one
+   base round is searched, every other round is the base round shifted by one, two, ... positions.
+   Whether two players meet twice then only depends on their difference, so the search checks
+   differences instead of whole rounds. This is the difference method of design theory, extended in
+   two ways: only the requested rounds count (so a difference may be reused when the shifts are far
+   enough apart), and partners, all encounters and special roles have separate limits. A symmetric
+   variant rotates the three levels as well, which finds the hard cases within milliseconds.
+2. **Local search.** Simulated annealing on the whole schedule (swapping two players of the same
+   round), then rounds are rebuilt with an exact backtracking search, then the partners inside each
+   group are chosen.
+
+With the construction, schedules without any repetition reach the theoretical maximum of
+`(players - 1) / 3` rounds for example for 24, 28, 36, 40, 48, 52 and 60 players (24 players:
+7 rounds, 28: 9, 40: 13). Local search alone and the published metaheuristics for the social golfer
+problem stop several rounds earlier (28 players: 7 rounds, 40 players: 10).
+With more rounds than that, the construction builds whist tournaments: partners never repeat.
+
+As a result
 
 * players meet each other (as partner or opponent) as rarely as possible,
-* if repetitions cannot be avoided, a player meets someone once as partner and once as opponent instead of twice as opponent,
+* partners repeat as rarely as possible, before all other encounters,
 * byes, single matches and doubles with only 3 players are spread evenly over all players,
 * the result is deterministic, the same input always gives the same schedule.
+
+Close to the maximum number of rounds drawing can take up to about three seconds.
 
 #### Double Options
 For a number of players that is not divisible by 4 you can choose between three `DrawOption`.

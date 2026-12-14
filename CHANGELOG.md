@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.8.0
+
+### New
+
+- Rotational construction for double tournaments: one base round is searched, the other rounds
+  are shifted copies of it. Schedules without any repeated encounter now reach the theoretical
+  maximum of `(players - 1) / 3` rounds for many player counts, for example 24 players with
+  7 rounds, 28 with 9, 36 with 11, 40 with 13, 48 with 15 and 52 with 17 (0.7: 6, 6, 8, 10,
+  11 and 13 rounds). 39 players with a 3-player double get 12 perfect rounds.
+- With more rounds than a perfect schedule allows, partners never repeat (whist tournaments),
+  for example 16 or 20 players with 12 rounds.
+- When both methods give a schedule, the one with fewer repeated partners wins, then the one
+  with fewer repeated encounters.
+
+### Changes
+
+- Drawing a double tournament can take up to about three seconds close to the maximum number
+  of rounds.
+
 ## 0.7.0
 
 ### New
