@@ -12,9 +12,6 @@ use thiserror::Error;
 use crate::pdf::language::Language;
 use crate::pdf::route_card::create_route_cards_for_double;
 
-#[macro_use]
-extern crate lazy_static;
-
 pub mod single;
 pub mod double;
 pub mod table;
