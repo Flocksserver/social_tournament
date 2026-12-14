@@ -43,7 +43,7 @@ pub(crate) fn distribute_tables(tournament: &[Round], available_tables: usize, d
     };
 
     let mut tables: Vec<Vec<Table>> = Vec::new();
-    let number_of_sub_rounds = (number_of_matches / available_tables) + 1;
+    let number_of_sub_rounds = number_of_matches.div_ceil(available_tables);
     tournament.iter().for_each(|r| {
         let mut tables_for_current_round: Vec<Table> = Vec::new();
         for i in r.matches.iter().enumerate() {
@@ -355,5 +355,24 @@ mod tests {
                 }
             }
         });
+    }
+
+    #[test]
+    fn evenly_keeps_the_number_of_sub_rounds() {
+        let round = |n: usize| Round { round_number: 0, matches: (0..n).map(|i| SingleMatch { a: 2 * i, b: 2 * i + 1 }).collect() };
+        let sub_rounds = |tables: &Vec<Vec<crate::table::Table>>| tables[0].iter().map(|t| t.occupied_number).max().unwrap() + 1;
+        let per_sub_round = |tables: &Vec<Vec<crate::table::Table>>| {
+            let mut count = vec![0; sub_rounds(tables)];
+            tables[0].iter().for_each(|t| count[t.occupied_number] += 1);
+            count
+        };
+        // 8 matches on 4 tables: two full sub-rounds with both options
+        let fill_up = distribute_tables(&[round(8)], 4, Some(DistributionOption::FillUp));
+        let evenly = distribute_tables(&[round(8)], 4, Some(DistributionOption::Evenly));
+        assert_eq!(per_sub_round(&fill_up), vec![4, 4]);
+        assert_eq!(per_sub_round(&evenly), vec![4, 4]);
+        // 10 matches on 8 tables: 8 + 2 or 5 + 5
+        assert_eq!(per_sub_round(&distribute_tables(&[round(10)], 8, Some(DistributionOption::FillUp))), vec![8, 2]);
+        assert_eq!(per_sub_round(&distribute_tables(&[round(10)], 8, Some(DistributionOption::Evenly))), vec![5, 5]);
     }
 }

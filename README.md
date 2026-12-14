@@ -31,18 +31,20 @@ let rounds: Vec<Round> = tournament.rounds.unwrap();
 /*
 Creates:
 Round number: 0
-SingleMatch { a: 0, b: 9 }
-SingleMatch { a: 1, b: 8 }
-SingleMatch { a: 2, b: 7 }
-SingleMatch { a: 3, b: 6 }
-SingleMatch { a: 4, b: 5 }
---------------
-Round number: 1
-SingleMatch { a: 1, b: 9 }
-SingleMatch { a: 2, b: 0 }
+SingleMatch { a: 0, b: 11 }
+SingleMatch { a: 1, b: 10 }
+SingleMatch { a: 2, b: 9 }
 SingleMatch { a: 3, b: 8 }
 SingleMatch { a: 4, b: 7 }
 SingleMatch { a: 5, b: 6 }
+--------------
+Round number: 1
+SingleMatch { a: 1, b: 11 }
+SingleMatch { a: 2, b: 0 }
+SingleMatch { a: 3, b: 10 }
+SingleMatch { a: 4, b: 9 }
+SingleMatch { a: 5, b: 8 }
+SingleMatch { a: 6, b: 7 }
 --------------
 ...
 */
@@ -114,7 +116,7 @@ let mut tournament = SocialTournament::new(TournamentConfig::Double {
     number_of_players: 24,
     number_of_rounds: 2,
     draw_option: None,
-    table_config: TableConfig { available_tables: 10, distribution_option: None }
+    table_config: TableConfig { available_tables: 4, distribution_option: None }
 });
 
 tournament.draw().unwrap();
@@ -140,7 +142,13 @@ Table { table_number: 1, occupied_number: 1 }
 */
 ```
 ### PDF creation
-Currently, there is only the possibility for double tournaments to generate route cards as pdf. In the future will follow singles and referee sheet generation.
+For single and double tournaments you can create two kinds of PDFs:
+
+- **Route cards** with `create_route_cards_pdf`: one card per player with a playing card as identity and a field for
+  each round with the table, the opponents and, in a double, the partner.
+- **Referee sheets** with `create_referee_sheets_pdf`: one sheet per match with the round, the table, the players and
+  fields for five sets. Six sheets fit on one A4 page.
+
 Available languages are English and German.
 ```rust
 use social_tournament::{Round, SocialTournament, TournamentConfig, TableConfig};
@@ -157,6 +165,7 @@ let mut tournament = SocialTournament::new(TournamentConfig::Double {
 tournament.draw().unwrap();
 tournament.distribute().unwrap();
 tournament.create_route_cards_pdf(Language::EN).unwrap();
+// or: tournament.create_referee_sheets_pdf(Language::EN).unwrap();
 
 let pdf: Vec<u8> = tournament.pdf.unwrap();
 ```
