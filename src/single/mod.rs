@@ -8,8 +8,8 @@ use crate::Match::SingleMatch;
 /// with the corresponding matches. For `number_of_rounds` < `number_of_players` the round
 /// robin algorithm ensures, that one does not face an opponents twice. For
 /// `number_of_rounds` >= `number_of_players` the round robin is calculated one more round.
-/// For an odd number of players, the algorithm calculates with `number_of_players` + 1.
-/// So you have to make sure that the player who plays against the highest number has a bye.
+/// For an odd number of players one player has a bye in each round: that player is not part of
+/// any match.
 pub(crate) fn draw_singles(number_of_players: usize, number_of_rounds: usize) -> Vec<Round> {
     let round_robin_pairs = draw(number_of_players);
     let mut rounds: Vec<Round> = Vec::new();
@@ -24,8 +24,8 @@ pub(crate) fn draw_singles(number_of_players: usize, number_of_rounds: usize) ->
             iter_rounds.next().unwrap()
         };
         let mut matches = Vec::new();
-        r.iter().for_each(|p|{
-            matches.push(SingleMatch{ a: p.0, b: p.1 })
+        r.iter().filter(|p| p.0 < number_of_players && p.1 < number_of_players).for_each(|p| {
+            matches.push(SingleMatch { a: p.0, b: p.1 })
         });
         rounds.push(Round { round_number: i, matches });
     }
@@ -69,16 +69,18 @@ mod tests {
         assert_eq!(rounds.len(), number_of_rounds);
 
         rounds.iter().for_each(|r| {
-            assert_eq!(r.matches.len(), number_of_players.div_ceil(2));
-            for i in 0..(number_of_players + 1) {
+            assert_eq!(r.matches.len(), number_of_players / 2);
+            for i in 0..number_of_players {
                 let fp = r.matches.iter().filter(|p| {
                     match p {
                         Match::SingleMatch { a, b } => { a == &i || b == &i}
                         Match::DoubleMatch { .. } => {false}
                     }
                 }).collect::<Vec<&Match>>();
-                assert_eq!(fp.len(), 1);
+                assert!(fp.len() <= 1);
             }
+            // nobody plays against the placeholder
+            assert!(r.matches.iter().all(|m| matches!(m, Match::SingleMatch { a, b } if *a < number_of_players && *b < number_of_players)));
         });
     }
     #[test]

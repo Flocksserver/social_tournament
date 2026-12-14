@@ -10,7 +10,8 @@ use crate::table::{DistributionOption, Table, distribute_tables};
 use crate::single::draw_singles;
 use thiserror::Error;
 use crate::pdf::language::Language;
-use crate::pdf::route_card::create_route_cards_for_double;
+use crate::pdf::referee_sheet::create_referee_sheets;
+use crate::pdf::route_card::{create_route_cards_for_double, create_route_cards_for_single};
 
 pub mod single;
 pub mod double;
@@ -32,9 +33,6 @@ pub enum Error {
     /// [TableConfig::available_tables] has to be at least 1.
     #[error("at least one table is required")]
     NoTables,
-    /// Route cards can only be created for double tournaments at the moment.
-    #[error("route cards are only available for double tournaments")]
-    RouteCardsNotSupported,
 }
 
 /// This enum describes all relevant parameters for the tournament. Choose between a single
@@ -87,7 +85,7 @@ pub struct Round {
 }
 
 /// This struct provides the interface to `draw` the tournament, `distribute` the tables and
-/// `create_route_cards_pdf`. All results are stored in this instance and can be read out
+/// `create_route_cards_pdf` or `create_referee_sheets_pdf`. All results are stored in this instance and can be read out
 /// by accessing the corresponding field.
 /// `rounds` contains the drawn rounds, `tables` contains the distributed tables and `pdf` contains
 /// a pdf as a byte array.
@@ -117,8 +115,7 @@ impl SocialTournament {
     /// For `number_of_rounds` < `number_of_players` the round
     /// robin algorithm ensures, that one does not face an opponents twice. For
     /// `number_of_rounds` >= `number_of_players` the round robin is calculated one more round.
-    /// For an odd number of players, the algorithm calculates with `number_of_players` + 1.
-    /// So you have to make sure that the player who plays against the highest number has a bye.
+    /// For an odd number of players one player has a bye in each round and is not part of any match.
     /// ```
     /// use social_tournament::{Round, SocialTournament, TournamentConfig, TableConfig};
     ///
@@ -133,18 +130,20 @@ impl SocialTournament {
     /// /*
     /// Creates:
     /// Round number: 0
-    /// SingleMatch { a: 0, b: 9 }
-    /// SingleMatch { a: 1, b: 8 }
-    /// SingleMatch { a: 2, b: 7 }
-    /// SingleMatch { a: 3, b: 6 }
-    /// SingleMatch { a: 4, b: 5 }
-    /// --------------
-    /// Round number: 1
-    /// SingleMatch { a: 1, b: 9 }
-    /// SingleMatch { a: 2, b: 0 }
+    /// SingleMatch { a: 0, b: 11 }
+    /// SingleMatch { a: 1, b: 10 }
+    /// SingleMatch { a: 2, b: 9 }
     /// SingleMatch { a: 3, b: 8 }
     /// SingleMatch { a: 4, b: 7 }
     /// SingleMatch { a: 5, b: 6 }
+    /// --------------
+    /// Round number: 1
+    /// SingleMatch { a: 1, b: 11 }
+    /// SingleMatch { a: 2, b: 0 }
+    /// SingleMatch { a: 3, b: 10 }
+    /// SingleMatch { a: 4, b: 9 }
+    /// SingleMatch { a: 5, b: 8 }
+    /// SingleMatch { a: 6, b: 7 }
     /// --------------
     /// ...
     /// */
@@ -225,7 +224,7 @@ impl SocialTournament {
     /// let mut tournament = SocialTournament::new(TournamentConfig::Single {
     ///     number_of_players: 12,
     ///     number_of_rounds: 2,
-    ///     table_config: TableConfig { available_tables: 10, distribution_option: None }
+    ///     table_config: TableConfig { available_tables: 4, distribution_option: None }
     /// });
     ///
     /// tournament.draw().unwrap();
@@ -259,7 +258,7 @@ impl SocialTournament {
     ///     number_of_players: 24,
     ///     number_of_rounds: 2,
     ///     draw_option: None,
-    ///     table_config: TableConfig { available_tables: 10, distribution_option: None }
+    ///     table_config: TableConfig { available_tables: 4, distribution_option: None }
     /// });
     ///
     /// tournament.draw().unwrap();
@@ -300,6 +299,8 @@ impl SocialTournament {
 
     /// Public interface to generate route cards for a drawn tournament with distributed tables.
     ///
+    /// Every player gets a card with a playing card as identity and a field for each round with
+    /// the table, the opponents and, in a double tournament, the partner.
     /// Available [Language] are English and German. Make sure you have drawn and distributed before
     /// calling this method.
     ///
@@ -321,17 +322,57 @@ impl SocialTournament {
     /// tournament.create_route_cards_pdf(Language::EN).unwrap();
     ///
     /// let pdf: Vec<u8> = tournament.pdf.unwrap();
+    /// ```
     pub fn create_route_cards_pdf(&mut self, language: Language) -> Result<()> {
         let rounds = self.rounds.as_ref().ok_or(Error::NotDrawn)?;
         let tables = self.tables.as_ref().ok_or(Error::NotDistributed)?;
-        match &self.config {
-            TournamentConfig::Single { .. } => Err(Error::RouteCardsNotSupported),
+        self.pdf = Some(match &self.config {
+            TournamentConfig::Single { number_of_players, table_config, .. } => {
+                create_route_cards_for_single(rounds, tables, *number_of_players, table_config.available_tables, language)
+            }
             TournamentConfig::Double { number_of_players, draw_option, table_config, .. } => {
                 let draw_option = draw_option.clone().unwrap_or(DrawOption::AllInAction);
-                self.pdf = Some(create_route_cards_for_double(rounds, tables, *number_of_players, draw_option, table_config.available_tables, language));
-                Ok(())
+                create_route_cards_for_double(rounds, tables, *number_of_players, draw_option, table_config.available_tables, language)
             }
-        }
+        });
+        Ok(())
+    }
+
+    /// Public interface to generate referee sheets for a drawn tournament with distributed tables.
+    ///
+    /// There is one sheet for each match with the round, the table, the players and fields for
+    /// five sets. Six sheets fit on one A4 page, ordered by round and table. Players are named
+    /// after the playing cards of their route cards. Make sure you have drawn and distributed
+    /// before calling this method.
+    ///
+    /// # Example Single Tournament
+    /// ```
+    /// use social_tournament::{SocialTournament, TournamentConfig, TableConfig};
+    /// use social_tournament::pdf::language::Language;
+    ///
+    /// let mut tournament = SocialTournament::new(TournamentConfig::Single {
+    ///     number_of_players: 9,
+    ///     number_of_rounds: 3,
+    ///     table_config: TableConfig { available_tables: 4, distribution_option: None }
+    /// });
+    ///
+    /// tournament.draw().unwrap();
+    /// tournament.distribute().unwrap();
+    /// tournament.create_referee_sheets_pdf(Language::DE).unwrap();
+    ///
+    /// let pdf: Vec<u8> = tournament.pdf.unwrap();
+    /// ```
+    pub fn create_referee_sheets_pdf(&mut self, language: Language) -> Result<()> {
+        let rounds = self.rounds.as_ref().ok_or(Error::NotDrawn)?;
+        let tables = self.tables.as_ref().ok_or(Error::NotDistributed)?;
+        let (number_of_players, draw_option) = match &self.config {
+            TournamentConfig::Single { number_of_players, .. } => (*number_of_players, DrawOption::AllInAction),
+            TournamentConfig::Double { number_of_players, draw_option, .. } => {
+                (*number_of_players, draw_option.clone().unwrap_or(DrawOption::AllInAction))
+            }
+        };
+        self.pdf = Some(create_referee_sheets(rounds, tables, number_of_players, &draw_option, language));
+        Ok(())
     }
 }
 
@@ -366,14 +407,21 @@ mod tests {
     }
 
     #[test]
-    fn route_cards_for_singles_are_not_supported() {
-        let mut tournament = SocialTournament::new(TournamentConfig::Single {
-            number_of_players: 8,
-            number_of_rounds: 2,
-            table_config: TableConfig { available_tables: 4, distribution_option: None },
-        });
-        tournament.draw().unwrap();
-        tournament.distribute().unwrap();
-        assert_eq!(tournament.create_route_cards_pdf(Language::EN), Err(Error::RouteCardsNotSupported));
+    fn all_sheets_for_single_and_double() {
+        let configs = [
+            TournamentConfig::Single { number_of_players: 9, number_of_rounds: 4, table_config: TableConfig { available_tables: 3, distribution_option: None } },
+            TournamentConfig::Double { number_of_players: 10, number_of_rounds: 4, draw_option: None, table_config: TableConfig { available_tables: 2, distribution_option: None } },
+        ];
+        for config in configs {
+            let mut tournament = SocialTournament::new(config);
+            assert_eq!(tournament.create_referee_sheets_pdf(Language::DE), Err(Error::NotDrawn));
+            tournament.draw().unwrap();
+            assert_eq!(tournament.create_referee_sheets_pdf(Language::DE), Err(Error::NotDistributed));
+            tournament.distribute().unwrap();
+            tournament.create_route_cards_pdf(Language::EN).unwrap();
+            assert!(tournament.pdf.take().unwrap().starts_with(b"%PDF"));
+            tournament.create_referee_sheets_pdf(Language::DE).unwrap();
+            assert!(tournament.pdf.take().unwrap().starts_with(b"%PDF"));
+        }
     }
 }
