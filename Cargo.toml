@@ -9,7 +9,5 @@ keywords = ["tournament", "sport", "social", "double", "tabletennis"]
 
 [dependencies]
 round_robin_tournament = "0.3.1"
-thiserror = "1.0.29"
-printpdf = "0.4.1"
-base64 = "0.13.0"
-lazy_static = "1.4.0"
+thiserror = "2.0"
+printpdf = { version = "0.6", default-features = false, features = ["embedded_images"] }

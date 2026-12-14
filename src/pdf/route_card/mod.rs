@@ -1,11 +1,10 @@
-use printpdf::{Mm, Line, Point, Image, BuiltinFont, PdfDocument};
+use printpdf::{Mm, Line, Point, Image, BuiltinFont, PdfDocument, ImageTransform, ImageRotation};
 use crate::pdf::language::{get_language_value, Language};
 use crate::pdf::language::LanguageKey::{BYE, TABLE, ROUND, GREETING, HINT_CONTENT_PRINT_SOCIAL_DOUBLE, HINT_TITLE_PRINT_SOCIAL_DOUBLE, HINT_CONTENT_SUM_EXAMPLE_TWO_SOCIAL_DOUBLE, HINT_CONTENT_SUM_EXAMPLE_ONE_SOCIAL_DOUBLE, HINT_TITLE_SUM_SOCIAL_DOUBLE, HINT_CONTENT_SUM_SOCIAL_DOUBLE, ALTERNATIVE_THREE_SOCIAL_DOUBLE, ALTERNATIVE, ALTERNATIVE_TWO_SOCIAL_DOUBLE, ALTERNATIVE_ONE_SOCIAL_DOUBLE, SPECIAL_AFTER_ROUND_CONTENT_SOCIAL_DOUBLE, SPECIAL_AFTER_ROUND_TITLE_SOCIAL_DOUBLE, SPECIAL_BEFORE_ROUND_CONTENT_SOCIAL_DOUBLE, SPECIAL_BEFORE_ROUND_TITLE_SOCIAL_DOUBLE, BENEFITS_CONTENT_SOCIAL_DOUBLE, BENEFITS_TITLE_SOCIAL_DOUBLE, IMPL_PROPOSAL_SOCIAL_DOUBLE, IMPL_PROPOSAL, FUN_CONTENT_SOCIAL_DOUBLE, SUBTITLE_SOCIAL_SUM_DOUBLE, INTRO_SOCIAL_DOUBLE, TITLE_SOCIAL_DOUBLE};
 use crate::pdf::playing_cards::{get_card_image, CARD_NAME_MAP_DE, CARD_NAME_MAP_EN};
 use std::io::Cursor;
-use base64::decode;
-use printpdf::image::codecs::jpeg::JpegDecoder;
-use std::collections::HashMap;
+use printpdf::image_crate::codecs::jpeg::JpegDecoder;
+use std::collections::BTreeMap;
 use crate::double::DrawOption;
 use crate::table::Table;
 use crate::{Round, Match};
@@ -24,7 +23,7 @@ struct MatchContainerDouble {
 #[derive(Debug, Clone)]
 struct Card {
     pub name: String,
-    pub image: String,
+    pub image: &'static [u8],
 }
 
 #[derive(Debug, Clone)]
@@ -36,14 +35,14 @@ struct PlayerContainerDouble {
 pub(crate) fn create_route_cards_for_double(tournament: &[Round], tables: &[Vec<Table>], number_of_players: usize, draw_option: DrawOption, number_of_tables: usize, language: Language) -> Vec<u8> {
     let document_name = format!("Double Tournament for {} players on {} tables", number_of_players, number_of_tables);
 
-    let mut players: HashMap<usize, PlayerContainerDouble> = HashMap::new();
+    let mut players: BTreeMap<usize, PlayerContainerDouble> = BTreeMap::new();
 
     let ciel_number_of_players = if number_of_players.is_multiple_of(4) { number_of_players } else { number_of_players + 4 - (number_of_players % 4) };
 
     for i in 0..ciel_number_of_players {
         let mut player = PlayerContainerDouble {
             card: if is_dummy_double_player(i, number_of_players) {
-                Card { name: "-".to_string(), image: "".to_string() }
+                Card { name: "-".to_string(), image: &[] }
             } else {
                 get_player_card(number_of_players, i, language)
             },
@@ -186,7 +185,7 @@ fn get_player_card(number_of_player: usize, player_number: usize, language: Lang
     Card { name, image: get_card_image(player_number % 51) }
 }
 
-fn create_pdf_double_tournament(title: String, players: HashMap<usize, PlayerContainerDouble>, language: Language) -> Vec<u8> {
+fn create_pdf_double_tournament(title: String, players: BTreeMap<usize, PlayerContainerDouble>, language: Language) -> Vec<u8> {
     let page_width = 297.0;
     let page_height = 210.0;
 
@@ -335,19 +334,21 @@ fn create_pdf_double_tournament(title: String, players: HashMap<usize, PlayerCon
     players.iter().filter(|pf| pf.1.card.name != "-").for_each(|p| {
         let (current_page, current_page_layer1) = doc.add_page(Mm(page_width), Mm(page_height), "Page, Layer 1");
 
-        let card = &decode(p.1.card.image.clone().as_bytes()).unwrap()[..];
-        let mut reader = Cursor::new(card);
-
-        //DEFAULT FALLBACK CARD
-        let card_fallback = &decode(get_card_image(52).as_bytes()).unwrap()[..];
-        let mut reader_fallback = Cursor::new(card_fallback);
-
-        let decoder = JpegDecoder::new(&mut reader).unwrap_or(JpegDecoder::new(&mut reader_fallback).unwrap());
+        // the joker is the fallback if a card can not be decoded
+        let decoder = JpegDecoder::new(Cursor::new(p.1.card.image))
+            .unwrap_or_else(|_| JpegDecoder::new(Cursor::new(get_card_image(usize::MAX))).unwrap());
 
         let image = Image::try_from(decoder).unwrap();
 
         let mut current_layer = doc.get_page(current_page).get_layer(current_page_layer1);
-        image.add_to_layer(current_layer.clone(), Some(Mm(2.0 * 58.5)), Some(Mm(210.0 - 2.0 * 41.5)), Some(90.0), Some(2.0), Some(2.0), Some(300.0));
+        image.add_to_layer(current_layer.clone(), ImageTransform {
+            translate_x: Some(Mm(2.0 * 58.5)),
+            translate_y: Some(Mm(210.0 - 2.0 * 41.5)),
+            rotate: Some(ImageRotation { angle_ccw_degrees: 90.0, ..Default::default() }),
+            scale_x: Some(2.0),
+            scale_y: Some(2.0),
+            dpi: Some(300.0),
+        });
 
 
         // Card Name
@@ -381,14 +382,14 @@ fn create_pdf_double_tournament(title: String, players: HashMap<usize, PlayerCon
                 current_layer
             };
 
-            let p1_x = ((i % rounds_per_page) as f64 + 1.0) * padding_x + ((i % rounds_per_page) as f64) * width_one_round_table;
-            let p1_y = padding_y - (((i / rounds_per_page + magic_row_break_addition) % available_row_on_page) as f64 + 1.0) * padding_y_row - ((i / rounds_per_page + magic_row_break_addition) % available_row_on_page) as f64 * height_one_round_table;
+            let p1_x = ((i % rounds_per_page) as f32 + 1.0) * padding_x + ((i % rounds_per_page) as f32) * width_one_round_table;
+            let p1_y = padding_y - (((i / rounds_per_page + magic_row_break_addition) % available_row_on_page) as f32 + 1.0) * padding_y_row - ((i / rounds_per_page + magic_row_break_addition) % available_row_on_page) as f32 * height_one_round_table;
 
-            let p2_x = ((i % rounds_per_page) as f64 + 1.0) * padding_x + ((i % rounds_per_page) as f64 + 1.0) * width_one_round_table;
+            let p2_x = ((i % rounds_per_page) as f32 + 1.0) * padding_x + ((i % rounds_per_page) as f32 + 1.0) * width_one_round_table;
             let p2_y = p1_y;
 
             let p3_x = p2_x;
-            let p3_y = padding_y - height_one_round_table - (((i / rounds_per_page + magic_row_break_addition) % available_row_on_page) as f64 + 1.0) * padding_y_row - ((i / rounds_per_page + magic_row_break_addition) % available_row_on_page) as f64 * height_one_round_table;
+            let p3_y = padding_y - height_one_round_table - (((i / rounds_per_page + magic_row_break_addition) % available_row_on_page) as f32 + 1.0) * padding_y_row - ((i / rounds_per_page + magic_row_break_addition) % available_row_on_page) as f32 * height_one_round_table;
 
             let p4_x = p1_x;
             let p4_y = p3_y;
@@ -403,12 +404,9 @@ fn create_pdf_double_tournament(title: String, players: HashMap<usize, PlayerCon
             let line = Line {
                 points,
                 is_closed: true,
-                has_fill: false,
-                has_stroke: true,
-                is_clipping_path: false,
             };
 
-            current_layer.add_shape(line);
+            current_layer.add_line(line);
             if r.1.iteration.is_some() {
                 current_layer.use_text(format!("{} {:?}-{}", get_language_value(language, ROUND), r.0 + 1, r.1.iteration.clone().unwrap()), 18.0, Mm(p1_x + 2.0), Mm(p1_y - 6.0), &helvetica_bold);
             } else {
@@ -423,11 +421,8 @@ fn create_pdf_double_tournament(title: String, players: HashMap<usize, PlayerCon
                     (Point::new(Mm(p2_x), Mm(p2_y - 8.0)), false),
                 ],
                 is_closed: true,
-                has_fill: false,
-                has_stroke: true,
-                is_clipping_path: false,
             };
-            current_layer.add_shape(line2);
+            current_layer.add_line(line2);
 
             let dummy = get_dummy_double_player();
 
@@ -459,11 +454,8 @@ fn create_pdf_double_tournament(title: String, players: HashMap<usize, PlayerCon
                     (Point::new(Mm(p2_x), Mm(p2_y - 23.0)), false),
                 ],
                 is_closed: true,
-                has_fill: false,
-                has_stroke: true,
-                is_clipping_path: false,
             };
-            current_layer.add_shape(line3);
+            current_layer.add_line(line3);
 
             current_layer.use_text(":", 18.0, Mm(p1_x + width_one_round_table / 2.0 - 1.5), Mm(p1_y - 30.5), &helvetica_bold);
         }
@@ -479,7 +471,7 @@ fn create_pdf_double_tournament(title: String, players: HashMap<usize, PlayerCon
 
 fn get_dummy_double_player() -> PlayerContainerDouble {
     PlayerContainerDouble {
-        card: Card { name: "-".to_string(), image: "".to_string() },
+        card: Card { name: "-".to_string(), image: &[] },
         rounds: vec![],
     }
 }
