@@ -8,26 +8,33 @@
 use crate::double::{DrawOption, draw_doubles};
 use crate::table::{DistributionOption, Table, distribute_tables};
 use crate::single::draw_singles;
-use crate::Error::DefaultError;
 use thiserror::Error;
 use crate::pdf::language::Language;
 use crate::pdf::route_card::create_route_cards_for_double;
-
-#[macro_use]
-extern crate lazy_static;
 
 pub mod single;
 pub mod double;
 pub mod table;
 pub mod pdf;
 
-type Result<T> = std::result::Result<T, Error>;
+/// Result type of this crate.
+pub type Result<T> = std::result::Result<T, Error>;
 
-/// Default [enum@Error] for this crate
-#[derive(Error, Debug)]
+/// Errors that can occur while creating a tournament.
+#[derive(Error, Debug, PartialEq, Eq)]
 pub enum Error {
-    #[error("default social tournament error")]
-    DefaultError(),
+    /// [SocialTournament::draw] has to be called first.
+    #[error("the tournament has not been drawn yet")]
+    NotDrawn,
+    /// [SocialTournament::distribute] has to be called first.
+    #[error("the tables have not been distributed yet")]
+    NotDistributed,
+    /// [TableConfig::available_tables] has to be at least 1.
+    #[error("at least one table is required")]
+    NoTables,
+    /// Route cards can only be created for double tournaments at the moment.
+    #[error("route cards are only available for double tournaments")]
+    RouteCardsNotSupported,
 }
 
 /// This enum describes all relevant parameters for the tournament. Choose between a single
@@ -165,39 +172,36 @@ impl SocialTournament {
     /// /*
     /// Creates:
     /// Round number: 0
-    /// DoubleMatch { double_a: (2, 37), double_b: (1, 38) }
-    /// DoubleMatch { double_a: (3, 36), double_b: (4, 35) }
-    /// DoubleMatch { double_a: (5, 34), double_b: (6, 33) }
-    /// DoubleMatch { double_a: (7, 32), double_b: (8, 31) }
-    /// DoubleMatch { double_a: (9, 30), double_b: (10, 29) }
-    /// DoubleMatch { double_a: (11, 28), double_b: (12, 27) }
-    /// DoubleMatch { double_a: (13, 26), double_b: (14, 25) }
-    /// DoubleMatch { double_a: (15, 24), double_b: (16, 23) }
-    /// DoubleMatch { double_a: (17, 22), double_b: (18, 21) }
+    /// DoubleMatch { double_a: (4, 6), double_b: (11, 5) }
+    /// DoubleMatch { double_a: (2, 9), double_b: (16, 0) }
+    /// DoubleMatch { double_a: (13, 19), double_b: (1, 18) }
+    /// DoubleMatch { double_a: (14, 15), double_b: (20, 10) }
+    /// DoubleMatch { double_a: (23, 21), double_b: (22, 8) }
+    /// DoubleMatch { double_a: (3, 12), double_b: (17, 7) }
     /// --------------
     /// Round number: 1
-    /// DoubleMatch { double_a: (20, 21), double_b: (2, 0) }
-    /// DoubleMatch { double_a: (3, 38), double_b: (7, 34) }
-    /// DoubleMatch { double_a: (4, 37), double_b: (6, 35) }
-    /// DoubleMatch { double_a: (5, 36), double_b: (9, 32) }
-    /// DoubleMatch { double_a: (8, 33), double_b: (10, 31) }
-    /// DoubleMatch { double_a: (11, 30), double_b: (15, 26) }
-    /// DoubleMatch { double_a: (12, 29), double_b: (14, 27) }
-    /// DoubleMatch { double_a: (13, 28), double_b: (17, 24) }
-    /// DoubleMatch { double_a: (16, 25), double_b: (18, 23) }
+    /// DoubleMatch { double_a: (4, 8), double_b: (19, 17) }
+    /// DoubleMatch { double_a: (1, 2), double_b: (14, 6) }
+    /// DoubleMatch { double_a: (20, 12), double_b: (11, 16) }
+    /// DoubleMatch { double_a: (9, 22), double_b: (15, 18) }
+    /// DoubleMatch { double_a: (23, 5), double_b: (10, 3) }
+    /// DoubleMatch { double_a: (0, 7), double_b: (13, 21) }
     /// --------------
     /// ...
     /// */
     /// ```
     pub fn draw(&mut self) -> Result<()> {
-        match self.config.clone() {
+        let rounds = match &self.config {
             TournamentConfig::Single { number_of_players, number_of_rounds, .. } => {
-                self.rounds = Some(draw_singles(number_of_players, number_of_rounds))
+                draw_singles(*number_of_players, *number_of_rounds)
             }
             TournamentConfig::Double { number_of_players, number_of_rounds, draw_option, .. } => {
-                self.rounds = Some(draw_doubles(number_of_players, number_of_rounds, draw_option))
+                draw_doubles(*number_of_players, *number_of_rounds, draw_option.clone())
             }
-        }
+        };
+        self.rounds = Some(rounds);
+        self.tables = None;
+        self.pdf = None;
         Ok(())
     }
 
@@ -282,22 +286,16 @@ impl SocialTournament {
     /// ```
     ///
     pub fn distribute(&mut self) -> Result<()> {
-        match self.rounds.clone() {
-            None => {
-                Err(DefaultError())
-            }
-            Some(rounds) => {
-                match self.config.clone() {
-                    TournamentConfig::Single { table_config, .. } => {
-                        self.tables = Some(distribute_tables(&rounds, table_config.available_tables, table_config.distribution_option))
-                    }
-                    TournamentConfig::Double { table_config, .. } => {
-                        self.tables = Some(distribute_tables(&rounds, table_config.available_tables, table_config.distribution_option))
-                    }
-                }
-                Ok(())
-            }
+        let rounds = self.rounds.as_ref().ok_or(Error::NotDrawn)?;
+        let table_config = match &self.config {
+            TournamentConfig::Single { table_config, .. } | TournamentConfig::Double { table_config, .. } => table_config,
+        };
+        if table_config.available_tables == 0 {
+            return Err(Error::NoTables);
         }
+        self.tables = Some(distribute_tables(rounds, table_config.available_tables, table_config.distribution_option.clone()));
+        self.pdf = None;
+        Ok(())
     }
 
     /// Public interface to generate route cards for a drawn tournament with distributed tables.
@@ -324,20 +322,58 @@ impl SocialTournament {
     ///
     /// let pdf: Vec<u8> = tournament.pdf.unwrap();
     pub fn create_route_cards_pdf(&mut self, language: Language) -> Result<()> {
-        match (self.rounds.clone(), self.tables.clone()) {
-            (Some(rounds), Some(tables)) => {
-                match self.config.clone() {
-                    TournamentConfig::Single { .. } => {
-                        //TODO
-                    }
-                    TournamentConfig::Double { number_of_players, draw_option, table_config, .. } => {
-                        let draw_o = draw_option.unwrap_or(DrawOption::AllInAction);
-                        self.pdf = Some(create_route_cards_for_double(&rounds, &tables, number_of_players, draw_o, table_config.available_tables, language))
-                    }
-                }
+        let rounds = self.rounds.as_ref().ok_or(Error::NotDrawn)?;
+        let tables = self.tables.as_ref().ok_or(Error::NotDistributed)?;
+        match &self.config {
+            TournamentConfig::Single { .. } => Err(Error::RouteCardsNotSupported),
+            TournamentConfig::Double { number_of_players, draw_option, table_config, .. } => {
+                let draw_option = draw_option.clone().unwrap_or(DrawOption::AllInAction);
+                self.pdf = Some(create_route_cards_for_double(rounds, tables, *number_of_players, draw_option, table_config.available_tables, language));
                 Ok(())
             }
-            _ => Err(DefaultError())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Error, SocialTournament, TableConfig, TournamentConfig};
+    use crate::pdf::language::Language;
+
+    fn double(available_tables: usize) -> SocialTournament {
+        SocialTournament::new(TournamentConfig::Double {
+            number_of_players: 8,
+            number_of_rounds: 2,
+            draw_option: None,
+            table_config: TableConfig { available_tables, distribution_option: None },
+        })
+    }
+
+    #[test]
+    fn steps_have_to_be_called_in_order() {
+        let mut tournament = double(2);
+        assert_eq!(tournament.distribute(), Err(Error::NotDrawn));
+        assert_eq!(tournament.create_route_cards_pdf(Language::EN), Err(Error::NotDrawn));
+        tournament.draw().unwrap();
+        assert_eq!(tournament.create_route_cards_pdf(Language::EN), Err(Error::NotDistributed));
+    }
+
+    #[test]
+    fn zero_tables_is_an_error() {
+        let mut tournament = double(0);
+        tournament.draw().unwrap();
+        assert_eq!(tournament.distribute(), Err(Error::NoTables));
+    }
+
+    #[test]
+    fn route_cards_for_singles_are_not_supported() {
+        let mut tournament = SocialTournament::new(TournamentConfig::Single {
+            number_of_players: 8,
+            number_of_rounds: 2,
+            table_config: TableConfig { available_tables: 4, distribution_option: None },
+        });
+        tournament.draw().unwrap();
+        tournament.distribute().unwrap();
+        assert_eq!(tournament.create_route_cards_pdf(Language::EN), Err(Error::RouteCardsNotSupported));
     }
 }

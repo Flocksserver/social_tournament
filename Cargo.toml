@@ -1,15 +1,16 @@
 [package]
 name = "social_tournament"
-version = "0.5.2"
-edition = "2018"
+version = "0.6.0"
+edition = "2021"
+rust-version = "1.88"
 authors = ["Marcel Kaufmann <flocksserver@gmail.com>"]
-description = "Libray to create a social double or single tournament."
+description = "Library to create a social double or single tournament."
+repository = "https://github.com/Flocksserver/social_tournament"
 license = "MIT OR Apache-2.0"
 keywords = ["tournament", "sport", "social", "double", "tabletennis"]
+exclude = ["sample.pdf", ".github", "Makefile", "*.iml"]
 
 [dependencies]
 round_robin_tournament = "0.3.1"
-thiserror = "1.0.29"
-printpdf = "0.4.1"
-base64 = "0.13.0"
-lazy_static = "1.4.0"
+thiserror = "2.0"
+printpdf = { version = "0.6", default-features = false, features = ["embedded_images"] }
