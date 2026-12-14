@@ -50,6 +50,9 @@ SingleMatch { a: 6, b: 7 }
 */
 ```
 
+For an odd number of players one player has a bye in each round. That player is not part of
+the round's matches, the byes are spread evenly over all players.
+
 ### Double
 If you want to get rounds for a double tournament you have to do the following:
 ```rust
@@ -100,8 +103,22 @@ Finally the partners inside each group are chosen. As a result
 * the result is deterministic, the same input always gives the same schedule.
 
 #### Double Options
-For number of players that are not completely divisible by 4 you can choose between three `DrawOption`.
-Depending on the selected option you can have doubles with only 3 players, single matches or player with byes. You have to make sure that the player ids >= `number_of_players` in the schedule post processed correctly. So that you can mark them as byes for example.
+For a number of players that is not divisible by 4 you can choose between three `DrawOption`.
+Each round looks like this:
+
+| Players short of a multiple of 4 | `AllInAction` (default) | `ForceDoubleOnly` | `ValidCompositionsOnly` |
+|---|---|---|---|
+| 1 (e.g. 23 players) | one double with 3 players | 3 byes | 3 byes |
+| 2 (e.g. 22 players) | one single match | 2 byes | one single match |
+| 3 (e.g. 21 players) | one single match and one double with 3 players | 1 bye | 1 bye |
+
+Players with a bye are not part of the round's matches. The other cases are filled up with
+placeholders, player ids >= `number_of_players`:
+
+* single match: `DoubleMatch { double_a: (a, b), double_b: (placeholder, placeholder) }`, `a` plays against `b`
+* double with 3 players: one of the four ids is a placeholder
+
+The PDFs handle this already. If you use the schedule yourself, you have to handle it too.
 
 ### Table distribution
 Tournament matches take place on tables in a room or gym. If the tournament is drawn, you can distribute the
@@ -169,7 +186,15 @@ tournament.create_route_cards_pdf(Language::EN).unwrap();
 
 let pdf: Vec<u8> = tournament.pdf.unwrap();
 ```
-A sample pdf looks like [this](https://github.com/Flocksserver/social_tournament/blob/master/sample.pdf).
+Samples (20 players, 12 rounds, 10 tables, German): [route cards](https://github.com/Flocksserver/social_tournament/blob/master/sample.pdf),
+[referee sheets](https://github.com/Flocksserver/social_tournament/blob/master/sample_referee_sheets.pdf).
+
+## Runnable example
+[examples/pdf.rs](examples/pdf.rs) draws a tournament and writes both PDFs, it creates the samples above:
+```sh
+cargo run --release --example pdf -- out_dir
+```
+
 ## License
 
 Licensed under either of
