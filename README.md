@@ -65,30 +65,37 @@ let rounds: Vec<Round> = tournament.rounds.unwrap();
 /*
 Creates:
 Round number: 0
-DoubleMatch { double_a: (2, 37), double_b: (1, 38) }
-DoubleMatch { double_a: (3, 36), double_b: (4, 35) }
-DoubleMatch { double_a: (5, 34), double_b: (6, 33) }
-DoubleMatch { double_a: (7, 32), double_b: (8, 31) }
-DoubleMatch { double_a: (9, 30), double_b: (10, 29) }
-DoubleMatch { double_a: (11, 28), double_b: (12, 27) }
-DoubleMatch { double_a: (13, 26), double_b: (14, 25) }
-DoubleMatch { double_a: (15, 24), double_b: (16, 23) }
-DoubleMatch { double_a: (17, 22), double_b: (18, 21) }
+DoubleMatch { double_a: (4, 6), double_b: (11, 5) }
+DoubleMatch { double_a: (2, 9), double_b: (16, 0) }
+DoubleMatch { double_a: (13, 19), double_b: (1, 18) }
+DoubleMatch { double_a: (14, 15), double_b: (20, 10) }
+DoubleMatch { double_a: (23, 21), double_b: (22, 8) }
+DoubleMatch { double_a: (3, 12), double_b: (17, 7) }
 --------------
 Round number: 1
-DoubleMatch { double_a: (20, 21), double_b: (2, 0) }
-DoubleMatch { double_a: (3, 38), double_b: (7, 34) }
-DoubleMatch { double_a: (4, 37), double_b: (6, 35) }
-DoubleMatch { double_a: (5, 36), double_b: (9, 32) }
-DoubleMatch { double_a: (8, 33), double_b: (10, 31) }
-DoubleMatch { double_a: (11, 30), double_b: (15, 26) }
-DoubleMatch { double_a: (12, 29), double_b: (14, 27) }
-DoubleMatch { double_a: (13, 28), double_b: (17, 24) }
-DoubleMatch { double_a: (16, 25), double_b: (18, 23) }
+DoubleMatch { double_a: (4, 8), double_b: (19, 17) }
+DoubleMatch { double_a: (1, 2), double_b: (14, 6) }
+DoubleMatch { double_a: (20, 12), double_b: (11, 16) }
+DoubleMatch { double_a: (9, 22), double_b: (15, 18) }
+DoubleMatch { double_a: (23, 5), double_b: (10, 3) }
+DoubleMatch { double_a: (0, 7), double_b: (13, 21) }
 --------------
 ...
 */
 ```
+
+#### How the double tournament is drawn
+Drawing a double tournament is a variant of the [social golfer problem](https://www.csplib.org/Problems/prob010/):
+every round the players are split into groups of four and nobody should meet anybody twice.
+The library optimizes the whole schedule with simulated annealing (swapping two players of the same round).
+If players would still meet twice, three rounds at a time are rebuilt with an exact backtracking search
+(close to the maximum number of rounds this can take up to about two seconds).
+Finally the partners inside each group are chosen. As a result
+
+* players meet each other (as partner or opponent) as rarely as possible,
+* if repetitions cannot be avoided, a player meets someone once as partner and once as opponent instead of twice as opponent,
+* byes, single matches and doubles with only 3 players are spread evenly over all players,
+* the result is deterministic, the same input always gives the same schedule.
 
 #### Double Options
 For number of players that are not completely divisible by 4 you can choose between three `DrawOption`.
@@ -153,7 +160,7 @@ tournament.create_route_cards_pdf(Language::EN).unwrap();
 
 let pdf: Vec<u8> = tournament.pdf.unwrap();
 ```
-A sample pdf looks like [this](sample.pdf).
+A sample pdf looks like [this](https://github.com/Flocksserver/social_tournament/blob/master/sample.pdf).
 ## License
 
 Licensed under either of
