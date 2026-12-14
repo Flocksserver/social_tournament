@@ -10,9 +10,14 @@
 //! repetitions the annealing gets stuck with. Afterwards the partners inside each full group
 //! are chosen so that partners repeat as rarely as possible.
 //!
+//! Before the local search, the rotational construction (see `rotational`) tries to build the
+//! schedule from one base round. A provably optimal construction is taken directly, otherwise
+//! the better of both schedules wins.
+//!
 //! The solver is deterministic (fixed seed) and does not depend on a clock, so it runs on
 //! `wasm32-unknown-unknown` as well.
 
+use crate::double::rotational;
 use crate::double::DrawOption;
 use crate::Match::DoubleMatch;
 use crate::{Match, Round};
@@ -35,7 +40,7 @@ const PARTNER_WEIGHT: i64 = 3;
 
 /// How the four slots of a group are used.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum GroupKind {
+pub(super) enum GroupKind {
     /// Four real players, two doubles.
     Full,
     /// Three real players in slots 0..3, dummy in slot 3.
@@ -48,7 +53,7 @@ enum GroupKind {
 }
 
 impl GroupKind {
-    fn real_slots(self) -> usize {
+    pub(super) fn real_slots(self) -> usize {
         match self {
             GroupKind::Full => 4,
             GroupKind::ThreeDouble => 3,
@@ -62,7 +67,7 @@ impl GroupKind {
     }
 
     /// Special role a real player gets in the given slot.
-    fn role(self, slot: usize) -> Option<Role> {
+    pub(super) fn role(self, slot: usize) -> Option<Role> {
         match self {
             GroupKind::Full => None,
             GroupKind::ThreeDouble => if slot == 2 { Some(Role::Solo) } else { None },
@@ -73,7 +78,7 @@ impl GroupKind {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Role {
+pub(super) enum Role {
     Bye = 0,
     Single = 1,
     Solo = 2,
@@ -97,8 +102,13 @@ fn group_layout(number_of_players: usize, option: &Option<DrawOption>) -> Vec<Gr
     layout
 }
 
+#[cfg(test)]
+pub(super) fn group_layout_for_tests(number_of_players: usize) -> Vec<GroupKind> {
+    group_layout(number_of_players, &Some(DrawOption::AllInAction))
+}
+
 /// Small xorshift generator, good enough for a local search and free of dependencies.
-struct Rng(u64);
+pub(super) struct Rng(pub(super) u64);
 
 impl Rng {
     fn next(&mut self) -> u64 {
@@ -110,7 +120,7 @@ impl Rng {
         x
     }
 
-    fn below(&mut self, n: usize) -> usize {
+    pub(super) fn below(&mut self, n: usize) -> usize {
         (self.next() % n as u64) as usize
     }
 
@@ -669,23 +679,103 @@ fn choose_partners(number_of_players: usize, layout: &[GroupKind], slots: &[Vec<
     choice
 }
 
-/// Creates the double tournament. Dummy players have ids >= `number_of_players`.
-pub(crate) fn solve(number_of_players: usize, number_of_rounds: usize, option: &Option<DrawOption>) -> Vec<Round> {
-    let layout = group_layout(number_of_players, option);
-    let mut rng = Rng(SEED);
-    let mut schedule = Schedule::random(number_of_players, number_of_rounds, layout.clone(), &mut rng);
+/// Smallest possible number of repeated encounters: the encounters of all rounds spread as
+/// evenly as possible over all pairs of players.
+fn repetition_lower_bound(number_of_players: usize, number_of_rounds: usize, layout: &[GroupKind]) -> i64 {
+    let pairs = (number_of_players * number_of_players.saturating_sub(1) / 2) as i64;
+    if pairs == 0 {
+        return 0;
+    }
+    let per_round: usize = layout.iter().filter(|k| k.counts_encounters()).map(|k| k.real_slots() * (k.real_slots() - 1) / 2).sum();
+    let total = (per_round * number_of_rounds) as i64;
+    let (q, rem) = (total / pairs, total % pairs);
+    let repeated = |c: i64| c * (c - 1) / 2;
+    rem * repeated(q + 1) + (pairs - rem) * repeated(q)
+}
+
+/// Repeated partnerships for the given partner choice.
+fn partner_repetitions(number_of_players: usize, layout: &[GroupKind], slots: &[Vec<usize>], splits: &[Vec<usize>]) -> i64 {
+    let mut partners = PairCounter::new(number_of_players);
+    for (r, round) in slots.iter().enumerate() {
+        for (gi, kind) in layout.iter().enumerate() {
+            let g = &round[gi * 4..gi * 4 + 4];
+            match kind {
+                GroupKind::Full => {
+                    let s = SPLITS[splits[r][gi]];
+                    partners.add(g[s[0]], g[s[1]], 1);
+                    partners.add(g[s[2]], g[s[3]], 1);
+                }
+                GroupKind::ThreeDouble => partners.add(g[0], g[1], 1),
+                _ => {}
+            }
+        }
+    }
+    partners.repetitions()
+}
+
+/// The schedule found by the local search: annealing, then rebuilding rounds exactly.
+fn local_search(number_of_players: usize, number_of_rounds: usize, layout: &[GroupKind], rng: &mut Rng) -> Vec<Vec<usize>> {
+    let mut schedule = Schedule::random(number_of_players, number_of_rounds, layout.to_vec(), rng);
     let target = schedule.minimal_role_penalty();
-    let (mut slots, cost) = anneal(&mut schedule, target, &mut rng);
+    let (mut slots, cost) = anneal(&mut schedule, target, rng);
 
     // A perfect schedule needs at most n - 1 encounters per player. The exact search only
     // works if every round contains the same players, i.e. without byes and single matches.
     let perfect_possible = 3 * number_of_rounds < number_of_players;
     if cost > target && perfect_possible && layout.iter().all(|k| *k == GroupKind::Full) {
-        let mut schedule = Schedule::from_slots(number_of_players, layout.clone(), slots);
-        slots = rebuild_rounds(&mut schedule, target, &mut rng).0;
+        let mut schedule = Schedule::from_slots(number_of_players, layout.to_vec(), slots);
+        slots = rebuild_rounds(&mut schedule, target, rng).0;
     }
-    let splits = choose_partners(number_of_players, &layout, &slots);
+    slots
+}
 
+/// A finished schedule: (repeated partners, cost), slots and partner splits.
+type Candidate = ((i64, i64), Vec<Vec<usize>>, Vec<Vec<usize>>);
+
+/// Creates the double tournament. Dummy players have ids >= `number_of_players`.
+///
+/// First the rotational construction (see `rotational`) tries to build the schedule from one
+/// base round. If the result is provably optimal, it is taken. Otherwise the local search runs
+/// as well and the better schedule wins: fewer repeated partners first, then fewer repeated
+/// encounters and fairer roles.
+pub(crate) fn solve(number_of_players: usize, number_of_rounds: usize, option: &Option<DrawOption>) -> Vec<Round> {
+    let layout = group_layout(number_of_players, option);
+    let mut rng = Rng(SEED);
+    // Partners repeat as rarely as possible first, then all encounters and the roles.
+    let evaluate = |slots: &[Vec<usize>], splits: &[Vec<usize>]| -> ((i64, i64), i64) {
+        let schedule = Schedule::from_slots(number_of_players, layout.clone(), slots.to_vec());
+        let partners = partner_repetitions(number_of_players, &layout, slots, splits);
+        ((partners, schedule.cost()), schedule.minimal_role_penalty())
+    };
+    let optimum = repetition_lower_bound(number_of_players, number_of_rounds, &layout);
+
+    let mut best: Option<Candidate> = None;
+    let mut construction_rng = Rng(SEED ^ 0xD1B5_4A32_D192_ED03);
+    let scalar = |slots: &[Vec<usize>]| -> i64 {
+        let splits = vec![vec![0; layout.len()]; slots.len()];
+        let ((partners, cost), _) = evaluate(slots, &splits);
+        partners * 1_000_000 + cost
+    };
+    if let Some(slots) = rotational::construct(number_of_players, number_of_rounds, &layout, &mut construction_rng, &scalar) {
+        // the construction puts partners into positions 0/1 and 2/3
+        let splits = vec![vec![0; layout.len()]; slots.len()];
+        let (cost, role_target) = evaluate(&slots, &splits);
+        if cost == (0, optimum + role_target) {
+            return to_rounds(&layout, &slots, &splits);
+        }
+        best = Some((cost, slots, splits));
+    }
+    let slots = local_search(number_of_players, number_of_rounds, &layout, &mut rng);
+    let splits = choose_partners(number_of_players, &layout, &slots);
+    let (cost, _) = evaluate(&slots, &splits);
+    if best.as_ref().is_none_or(|(b, _, _)| cost < *b) {
+        best = Some((cost, slots, splits));
+    }
+    let (_, slots, splits) = best.expect("local search always gives a schedule");
+    to_rounds(&layout, &slots, &splits)
+}
+
+fn to_rounds(layout: &[GroupKind], slots: &[Vec<usize>], splits: &[Vec<usize>]) -> Vec<Round> {
     slots.iter().enumerate().map(|(r, round)| {
         let matches: Vec<Match> = layout.iter().enumerate().filter_map(|(gi, kind)| {
             let g = &round[gi * 4..gi * 4 + 4];
@@ -844,6 +934,37 @@ mod tests {
                 assert_eq!(s.repeated_opponents, 0, "{} {:?}", n, option);
                 assert!(s.repeated_encounters <= 3, "{} {:?}", n, option);
             }
+        }
+    }
+
+    #[test]
+    fn perfect_schedules_up_to_the_maximum_number_of_rounds() {
+        // The rotational construction reaches the theoretical maximum (n - 1) / 3 here.
+        // Local search alone, and the published heuristics, stop several rounds earlier.
+        for (n, r) in [(24, 7), (28, 9), (36, 11), (40, 13), (48, 15), (52, 17)] {
+            let rounds = solve(n, r, &None);
+            let s = stats(n, &rounds);
+            assert_eq!(s.repeated_encounters, 0, "{} players, {} rounds", n, r);
+        }
+    }
+
+    #[test]
+    fn perfect_schedule_with_a_three_player_double() {
+        // 40 slots with one dummy: every round one double with 3 players, nobody meets twice
+        // and nobody plays alone twice.
+        let rounds = solve(39, 12, &Some(DrawOption::AllInAction));
+        let s = stats(39, &rounds);
+        assert_eq!(s.repeated_encounters, 0);
+        assert!(s.role_spread.iter().all(|&d| d <= 1), "{:?}", s.role_spread);
+    }
+
+    #[test]
+    fn partners_never_repeat_beyond_the_maximum_number_of_rounds() {
+        // 12 rounds with 16 players: repeated encounters are unavoidable, partners are not
+        for (n, r) in [(16, 12), (20, 12), (24, 12)] {
+            let rounds = solve(n, r, &None);
+            let s = stats(n, &rounds);
+            assert_eq!(s.repeated_partners, 0, "{} players, {} rounds", n, r);
         }
     }
 

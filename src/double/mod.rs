@@ -1,5 +1,6 @@
 use crate::Round;
 
+mod rotational;
 mod solver;
 
 /// Draw options take effect only if the number of players is not completely divisible by 4
@@ -38,8 +39,9 @@ pub enum DrawOption {
 /// player with byes. You have to make sure that the player ids >= `number_of_players` in the
 /// schedule post processed correctly. So that you can mark them as byes for example.
 ///
-/// The schedule is optimized with a local search (see `solver`): players meet each other
-/// (as partner or opponent) as rarely as possible, partners repeat even more rarely and byes,
+/// The schedule is built with a rotational construction (see `rotational`) and a local search
+/// (see `solver`): players meet each other (as partner or opponent) as rarely as possible,
+/// partners repeat even more rarely and byes,
 /// single matches and solo roles are spread evenly over all players.
 pub(crate) fn draw_doubles(number_of_players: usize, number_of_rounds: usize, draw_option: Option<DrawOption>) -> Vec<Round> {
     let option = if number_of_players.is_multiple_of(4) {
