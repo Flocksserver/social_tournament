@@ -8,7 +8,7 @@ description = "Library to create a social double or single tournament."
 repository = "https://github.com/Flocksserver/social_tournament"
 license = "MIT OR Apache-2.0"
 keywords = ["tournament", "sport", "social", "double", "tabletennis"]
-exclude = ["sample.pdf", ".github", "Makefile", "*.iml"]
+exclude = ["sample.pdf", "sample_referee_sheets.pdf", ".github", "Makefile", "*.iml"]
 
 [dependencies]
 round_robin_tournament = "0.3.1"
