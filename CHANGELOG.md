@@ -22,6 +22,8 @@
 - Route cards show the sub-round ("Round 3-2") whenever a round needs more tables than
   available. Before, this depended on an estimate that missed some cases, for example
   38 players on 9 tables, so two matches showed the same round and table.
+- `DistributionOption::Evenly` used one sub-round too many when the number of matches is a
+  multiple of the tables, for example 3 + 3 + 2 instead of 4 + 4 for 8 matches on 4 tables.
 - The examples for the single draw and the table distribution in the documentation show the
   real output.
 
