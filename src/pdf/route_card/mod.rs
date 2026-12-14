@@ -29,7 +29,6 @@ struct Card {
 
 #[derive(Debug, Clone)]
 struct PlayerContainerDouble {
-    pub id: usize,
     pub card: Card,
     pub rounds: Vec<MatchContainerDouble>,
 }
@@ -43,7 +42,6 @@ pub(crate) fn create_route_cards_for_double(tournament: &[Round], tables: &[Vec<
 
     for i in 0..ciel_number_of_players {
         let mut player = PlayerContainerDouble {
-            id: i,
             card: if is_dummy_double_player(i, number_of_players) {
                 Card { name: "-".to_string(), image: "".to_string() }
             } else {
@@ -96,8 +94,6 @@ pub(crate) fn create_route_cards_for_double(tournament: &[Round], tables: &[Vec<
         });
         players.insert(i, player);
     }
-
-    players.iter().for_each(|p| println!("Player: {} -> {}", p.1.id, p.1.card.name));
 
     create_pdf_double_tournament(document_name, players, language)
 }
@@ -483,7 +479,6 @@ fn create_pdf_double_tournament(title: String, players: HashMap<usize, PlayerCon
 
 fn get_dummy_double_player() -> PlayerContainerDouble {
     PlayerContainerDouble {
-        id: 0,
         card: Card { name: "-".to_string(), image: "".to_string() },
         rounds: vec![],
     }
