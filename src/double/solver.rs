@@ -17,7 +17,7 @@
 //! The solver is deterministic (fixed seed) and does not depend on a clock, so it runs on
 //! `wasm32-unknown-unknown` as well.
 
-use crate::double::rotational;
+use crate::double::{known, rotational};
 use crate::double::DrawOption;
 use crate::Match::DoubleMatch;
 use crate::{Match, Round};
@@ -756,7 +756,9 @@ pub(crate) fn solve(number_of_players: usize, number_of_rounds: usize, option: &
         let ((partners, cost), _) = evaluate(slots, &splits);
         partners * 1_000_000 + cost
     };
-    if let Some(slots) = rotational::construct(number_of_players, number_of_rounds, &layout, &mut construction_rng, &scalar) {
+    let constructed = known::construct(number_of_players, number_of_rounds, &layout)
+        .or_else(|| rotational::construct(number_of_players, number_of_rounds, &layout, &mut construction_rng, &scalar));
+    if let Some(slots) = constructed {
         // the construction puts partners into positions 0/1 and 2/3
         let splits = vec![vec![0; layout.len()]; slots.len()];
         let (cost, role_target) = evaluate(&slots, &splits);
@@ -945,6 +947,19 @@ mod tests {
             let rounds = solve(n, r, &None);
             let s = stats(n, &rounds);
             assert_eq!(s.repeated_encounters, 0, "{} players, {} rounds", n, r);
+        }
+    }
+
+    #[test]
+    fn perfect_schedules_for_31_and_32_players_from_the_known_solution() {
+        let rounds = solve(32, 10, &None);
+        assert_eq!(stats(32, &rounds).repeated_encounters, 0);
+        let options = [DrawOption::AllInAction, DrawOption::ForceDoubleOnly, DrawOption::ValidCompositionsOnly];
+        for option in options {
+            let rounds = solve(31, 10, &Some(option.clone()));
+            let s = stats(31, &rounds);
+            assert_eq!(s.repeated_encounters, 0, "{:?}", option);
+            assert!(s.role_spread.iter().all(|&d| d <= 1), "{:?} {:?}", option, s.role_spread);
         }
     }
 

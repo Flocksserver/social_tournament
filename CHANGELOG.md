@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.1
+
+- 32 players get a schedule without any repeated encounter for up to 10 rounds (0.8.0: 9),
+  and so do 31 players with every `DrawOption`. It is the known solution of the original
+  social golfer problem by Aguado (2004). Drawing 32 players with 10 rounds now takes
+  milliseconds instead of about three seconds.
+
 ## 0.8.0
 
 ### New
