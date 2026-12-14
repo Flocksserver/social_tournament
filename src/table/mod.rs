@@ -34,7 +34,7 @@ pub struct Table {
 /// that enough sub-rounds are formed. You can specify the forming method by providing the
 /// [DistributionOption]. Depending on the option you choose, can have as many matches as possible
 /// in a sub-round or mainly even matches in each sub-round.
-pub(crate) fn distribute_tables(tournament: &Vec<Round>, available_tables: usize, distribution_option: Option<DistributionOption>) -> Vec<Vec<Table>> {
+pub(crate) fn distribute_tables(tournament: &[Round], available_tables: usize, distribution_option: Option<DistributionOption>) -> Vec<Vec<Table>> {
     let number_of_matches = tournament.first().unwrap_or(&Round { round_number: 0, matches: vec![] }).matches.len();
     let option = if number_of_matches <= available_tables {
         None

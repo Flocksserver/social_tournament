@@ -34,12 +34,12 @@ struct PlayerContainerDouble {
     pub rounds: Vec<MatchContainerDouble>,
 }
 
-pub(crate) fn create_route_cards_for_double(tournament: &Vec<Round>, tables: &Vec<Vec<Table>>, number_of_players: usize, draw_option: DrawOption, number_of_tables: usize, language: Language) -> Vec<u8> {
+pub(crate) fn create_route_cards_for_double(tournament: &[Round], tables: &[Vec<Table>], number_of_players: usize, draw_option: DrawOption, number_of_tables: usize, language: Language) -> Vec<u8> {
     let document_name = format!("Double Tournament for {} players on {} tables", number_of_players, number_of_tables);
 
     let mut players: HashMap<usize, PlayerContainerDouble> = HashMap::new();
 
-    let ciel_number_of_players = if number_of_players % 4 == 0 { number_of_players } else { number_of_players + 4 - (number_of_players % 4) };
+    let ciel_number_of_players = if number_of_players.is_multiple_of(4) { number_of_players } else { number_of_players + 4 - (number_of_players % 4) };
 
     for i in 0..ciel_number_of_players {
         let mut player = PlayerContainerDouble {
@@ -104,37 +104,27 @@ pub(crate) fn create_route_cards_for_double(tournament: &Vec<Round>, tables: &Ve
 
 
 fn is_byes(number_of_players: usize, dm: Option<&Match>, draw_option: DrawOption) -> bool {
-    if dm.is_none() {
-        true
-    } else {
-        match dm.unwrap() {
-            Match::DoubleMatch { double_a, double_b } => {
-                if is_dummy_double_player(double_a.0, number_of_players) || is_dummy_double_player(double_a.1, number_of_players) ||
-                    is_dummy_double_player(double_b.0, number_of_players) || is_dummy_double_player(double_b.1, number_of_players) {
+    match dm {
+        None => true,
+        Some(dm) => match dm {
+            Match::DoubleMatch { double_a, double_b }
+                if (is_dummy_double_player(double_a.0, number_of_players) || is_dummy_double_player(double_a.1, number_of_players) ||
+                    is_dummy_double_player(double_b.0, number_of_players) || is_dummy_double_player(double_b.1, number_of_players)) => {
                     match draw_option {
                         DrawOption::AllInAction => { false }
                         DrawOption::ForceDoubleOnly => { true }
                         DrawOption::ValidCompositionsOnly => {
-                            let bool_vec = vec![
-                                is_dummy_double_player(double_a.0, number_of_players),
+                            let bool_vec = [is_dummy_double_player(double_a.0, number_of_players),
                                 is_dummy_double_player(double_a.1, number_of_players),
                                 is_dummy_double_player(double_b.0, number_of_players),
-                                is_dummy_double_player(double_b.1, number_of_players),
-                            ];
-                            let dummy_player_number = bool_vec.iter().filter(|b| b == &&true).collect::<Vec<&bool>>().len();
-                            if dummy_player_number % 2 != 0 {
-                                true
-                            } else {
-                                false
-                            }
+                                is_dummy_double_player(double_b.1, number_of_players)];
+                            let dummy_player_number = bool_vec.iter().filter(|b| **b).count();
+                            dummy_player_number % 2 != 0
                         }
                     }
-                } else {
-                    false
                 }
-            }
             _ => false
-        }
+        },
     }
 }
 
@@ -150,7 +140,7 @@ fn get_other_player(number_of_players: usize, i: usize, p: &Match) -> (usize, us
             } else {
                 (i, double_b.0, double_a.0, double_a.1)
             };
-            if is_dummy_double_player(players.0, number_of_players) == false && is_dummy_double_player(players.1, number_of_players) == false &&
+            if !is_dummy_double_player(players.0, number_of_players) && !is_dummy_double_player(players.1, number_of_players) &&
                 is_dummy_double_player(players.2, number_of_players) && is_dummy_double_player(players.3, number_of_players) {
                 (players.0, players.2, players.1, players.3)
             } else {
@@ -163,23 +153,11 @@ fn get_other_player(number_of_players: usize, i: usize, p: &Match) -> (usize, us
 
 fn is_dummy_double_player(i: usize, number_of_players: usize) -> bool {
     if number_of_players % 4 == 1 {
-        if i == number_of_players || i == number_of_players + 1 || i == number_of_players + 2 {
-            true
-        } else {
-            false
-        }
+        i == number_of_players || i == number_of_players + 1 || i == number_of_players + 2
     } else if number_of_players % 4 == 2 {
-        if i == number_of_players || i == number_of_players + 1 {
-            true
-        } else {
-            false
-        }
+        i == number_of_players || i == number_of_players + 1
     } else if number_of_players % 4 == 3 {
-        if i == number_of_players {
-            true
-        } else {
-            false
-        }
+        i == number_of_players
     } else {
         false
     }
@@ -196,8 +174,8 @@ fn get_player_card(number_of_player: usize, player_number: usize, language: Lang
     let name = match name_extension {
         None => {
             match language {
-                Language::DE => { format!("{}", CARD_NAME_MAP_DE.get(player_number % 51).unwrap()) }
-                Language::EN => { format!("{}", CARD_NAME_MAP_EN.get(player_number % 51).unwrap()) }
+                Language::DE => { CARD_NAME_MAP_DE.get(player_number % 51).unwrap().to_string() }
+                Language::EN => { CARD_NAME_MAP_EN.get(player_number % 51).unwrap().to_string() }
             }
         }
         Some(e) => {
@@ -361,12 +339,12 @@ fn create_pdf_double_tournament(title: String, players: HashMap<usize, PlayerCon
     players.iter().filter(|pf| pf.1.card.name != "-").for_each(|p| {
         let (current_page, current_page_layer1) = doc.add_page(Mm(page_width), Mm(page_height), "Page, Layer 1");
 
-        let card = &decode(p.clone().1.card.image.clone().as_bytes()).unwrap()[..];
-        let mut reader = Cursor::new(card.as_ref());
+        let card = &decode(p.1.card.image.clone().as_bytes()).unwrap()[..];
+        let mut reader = Cursor::new(card);
 
         //DEFAULT FALLBACK CARD
         let card_fallback = &decode(get_card_image(52).as_bytes()).unwrap()[..];
-        let mut reader_fallback = Cursor::new(card_fallback.as_ref());
+        let mut reader_fallback = Cursor::new(card_fallback);
 
         let decoder = JpegDecoder::new(&mut reader).unwrap_or(JpegDecoder::new(&mut reader_fallback).unwrap());
 
@@ -411,13 +389,13 @@ fn create_pdf_double_tournament(title: String, players: HashMap<usize, PlayerCon
             let p1_y = padding_y - (((i / rounds_per_page + magic_row_break_addition) % available_row_on_page) as f64 + 1.0) * padding_y_row - ((i / rounds_per_page + magic_row_break_addition) % available_row_on_page) as f64 * height_one_round_table;
 
             let p2_x = ((i % rounds_per_page) as f64 + 1.0) * padding_x + ((i % rounds_per_page) as f64 + 1.0) * width_one_round_table;
-            let p2_y = p1_y.clone();
+            let p2_y = p1_y;
 
-            let p3_x = p2_x.clone();
+            let p3_x = p2_x;
             let p3_y = padding_y - height_one_round_table - (((i / rounds_per_page + magic_row_break_addition) % available_row_on_page) as f64 + 1.0) * padding_y_row - ((i / rounds_per_page + magic_row_break_addition) % available_row_on_page) as f64 * height_one_round_table;
 
-            let p4_x = p1_x.clone();
-            let p4_y = p3_y.clone();
+            let p4_x = p1_x;
+            let p4_y = p3_y;
 
             let points = vec![
                 (Point::new(Mm(p1_x), Mm(p1_y)), false),
@@ -440,7 +418,7 @@ fn create_pdf_double_tournament(title: String, players: HashMap<usize, PlayerCon
             } else {
                 current_layer.use_text(format!("{} {:?}", get_language_value(language, ROUND), r.0 + 1), 18.0, Mm(p1_x + 5.0), Mm(p1_y - 6.0), &helvetica_bold);
             }
-            if r.1.is_bye == false {
+            if !r.1.is_bye {
                 current_layer.use_text(format!("{} {}", get_language_value(language, TABLE), r.1.table), 18.0, Mm(p1_x + 37.0), Mm(p1_y - 6.0), &helvetica_bold);
             }
             let line2 = Line {
@@ -471,10 +449,10 @@ fn create_pdf_double_tournament(title: String, players: HashMap<usize, PlayerCon
             if r.1.is_bye {
                 current_layer.use_text(get_language_value(language, BYE), 18.0, Mm(p1_x + 5.0), Mm(pos_vs.1), &helvetica_bold);
             } else {
-                current_layer.use_text(format!("{}", me.card.name), 10.0, Mm(pos_me.0), Mm(pos_me.1), &helvetica_regular);
-                current_layer.use_text(format!("{}", mate.card.name), 10.0, Mm(pos_mate.0), Mm(pos_mate.1), &helvetica_regular);
-                current_layer.use_text(format!("{}", o_a.card.name), 10.0, Mm(pos_o_a.0), Mm(pos_o_a.1), &helvetica_regular);
-                current_layer.use_text(format!("{}", o_b.card.name), 10.0, Mm(pos_o_b.0), Mm(pos_o_b.1), &helvetica_regular);
+                current_layer.use_text(me.card.name.to_string(), 10.0, Mm(pos_me.0), Mm(pos_me.1), &helvetica_regular);
+                current_layer.use_text(mate.card.name.to_string(), 10.0, Mm(pos_mate.0), Mm(pos_mate.1), &helvetica_regular);
+                current_layer.use_text(o_a.card.name.to_string(), 10.0, Mm(pos_o_a.0), Mm(pos_o_a.1), &helvetica_regular);
+                current_layer.use_text(o_b.card.name.to_string(), 10.0, Mm(pos_o_b.0), Mm(pos_o_b.1), &helvetica_regular);
                 current_layer.use_text("vs.", 12.0, Mm(pos_vs.0), Mm(pos_vs.1), &helvetica_bold);
             }
 
