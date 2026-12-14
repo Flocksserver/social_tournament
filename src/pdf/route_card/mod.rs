@@ -1,7 +1,8 @@
 use printpdf::{Mm, Line, Point, Image, BuiltinFont, PdfDocument, ImageTransform, ImageRotation};
-use crate::pdf::language::{get_language_value, Language};
-use crate::pdf::language::LanguageKey::{BYE, TABLE, ROUND, GREETING, HINT_CONTENT_PRINT_SOCIAL_DOUBLE, HINT_TITLE_PRINT_SOCIAL_DOUBLE, HINT_CONTENT_SUM_EXAMPLE_TWO_SOCIAL_DOUBLE, HINT_CONTENT_SUM_EXAMPLE_ONE_SOCIAL_DOUBLE, HINT_TITLE_SUM_SOCIAL_DOUBLE, HINT_CONTENT_SUM_SOCIAL_DOUBLE, ALTERNATIVE_THREE_SOCIAL_DOUBLE, ALTERNATIVE, ALTERNATIVE_TWO_SOCIAL_DOUBLE, ALTERNATIVE_ONE_SOCIAL_DOUBLE, SPECIAL_AFTER_ROUND_CONTENT_SOCIAL_DOUBLE, SPECIAL_AFTER_ROUND_TITLE_SOCIAL_DOUBLE, SPECIAL_BEFORE_ROUND_CONTENT_SOCIAL_DOUBLE, SPECIAL_BEFORE_ROUND_TITLE_SOCIAL_DOUBLE, BENEFITS_CONTENT_SOCIAL_DOUBLE, BENEFITS_TITLE_SOCIAL_DOUBLE, IMPL_PROPOSAL_SOCIAL_DOUBLE, IMPL_PROPOSAL, FUN_CONTENT_SOCIAL_DOUBLE, SUBTITLE_SOCIAL_SUM_DOUBLE, INTRO_SOCIAL_DOUBLE, TITLE_SOCIAL_DOUBLE};
-use crate::pdf::playing_cards::{get_card_image, CARD_NAME_MAP_DE, CARD_NAME_MAP_EN};
+use crate::pdf::language::{get_language_value, Language, LanguageKey};
+use crate::pdf::language::LanguageKey::*;
+use crate::pdf::playing_cards::get_card_image;
+use crate::pdf::{get_player_card, has_sub_rounds, is_double_bye, is_dummy_double_player, round_label, Card};
 use std::io::Cursor;
 use printpdf::image_crate::codecs::jpeg::JpegDecoder;
 use std::collections::BTreeMap;
@@ -9,118 +10,121 @@ use crate::double::DrawOption;
 use crate::table::Table;
 use crate::{Round, Match};
 
+/// What one player does in one round.
 #[derive(Debug, Clone)]
-struct MatchContainerDouble {
-    pub is_bye: bool,
-    pub me: usize,
-    pub mate: usize,
-    pub opponents_a: usize,
-    pub opponents_b: usize,
-    pub table: String,
-    pub iteration: Option<String>,
+struct RoundEntry {
+    is_bye: bool,
+    /// The player and, in a double, the partner.
+    me: Vec<usize>,
+    opponents: Vec<usize>,
+    table: String,
+    sub_round: Option<usize>,
 }
 
 #[derive(Debug, Clone)]
-struct Card {
-    pub name: String,
-    pub image: &'static [u8],
+struct PlayerSheet {
+    card: Card,
+    rounds: Vec<RoundEntry>,
 }
 
-#[derive(Debug, Clone)]
-struct PlayerContainerDouble {
-    pub card: Card,
-    pub rounds: Vec<MatchContainerDouble>,
+/// The texts of the first page.
+struct Intro {
+    title: LanguageKey,
+    intro: LanguageKey,
+    subtitle: LanguageKey,
+    implementation: LanguageKey,
+    before_round: LanguageKey,
+    after_round: LanguageKey,
+    alternatives: [LanguageKey; 3],
+}
+
+const DOUBLE_INTRO: Intro = Intro {
+    title: TITLE_SOCIAL_DOUBLE,
+    intro: INTRO_SOCIAL_DOUBLE,
+    subtitle: SUBTITLE_SOCIAL_SUM_DOUBLE,
+    implementation: IMPL_PROPOSAL_SOCIAL_DOUBLE,
+    before_round: SPECIAL_BEFORE_ROUND_CONTENT_SOCIAL_DOUBLE,
+    after_round: SPECIAL_AFTER_ROUND_CONTENT_SOCIAL_DOUBLE,
+    alternatives: [ALTERNATIVE_ONE_SOCIAL_DOUBLE, ALTERNATIVE_TWO_SOCIAL_DOUBLE, ALTERNATIVE_THREE_SOCIAL_DOUBLE],
+};
+
+const SINGLE_INTRO: Intro = Intro {
+    title: TITLE_SOCIAL_SINGLE,
+    intro: INTRO_SOCIAL_SINGLE,
+    subtitle: SUBTITLE_SOCIAL_SUM_SINGLE,
+    implementation: IMPL_PROPOSAL_SOCIAL_SINGLE,
+    before_round: SPECIAL_BEFORE_ROUND_CONTENT_SOCIAL_SINGLE,
+    after_round: SPECIAL_AFTER_ROUND_CONTENT_SOCIAL_SINGLE,
+    alternatives: [ALTERNATIVE_ONE_SOCIAL_SINGLE, ALTERNATIVE_TWO_SOCIAL_SINGLE, ALTERNATIVE_THREE_SOCIAL_SINGLE],
+};
+
+fn table_of(tables: &[Vec<Table>], round: &Round, position: usize, sub_rounds: bool) -> (String, Option<usize>) {
+    let table = &tables[round.round_number][position];
+    (format!("{}", table.table_number + 1), if sub_rounds { Some(table.occupied_number) } else { None })
+}
+
+fn bye() -> RoundEntry {
+    RoundEntry { is_bye: true, me: vec![], opponents: vec![], table: String::new(), sub_round: None }
 }
 
 pub(crate) fn create_route_cards_for_double(tournament: &[Round], tables: &[Vec<Table>], number_of_players: usize, draw_option: DrawOption, number_of_tables: usize, language: Language) -> Vec<u8> {
     let document_name = format!("Double Tournament for {} players on {} tables", number_of_players, number_of_tables);
+    let sub_rounds = has_sub_rounds(tables);
 
-    let mut players: BTreeMap<usize, PlayerContainerDouble> = BTreeMap::new();
-
-    let ciel_number_of_players = if number_of_players.is_multiple_of(4) { number_of_players } else { number_of_players + 4 - (number_of_players % 4) };
+    let mut players: BTreeMap<usize, PlayerSheet> = BTreeMap::new();
+    let ciel_number_of_players = number_of_players.next_multiple_of(4);
 
     for i in 0..ciel_number_of_players {
-        let mut player = PlayerContainerDouble {
-            card: if is_dummy_double_player(i, number_of_players) {
-                Card { name: "-".to_string(), image: &[] }
-            } else {
-                get_player_card(number_of_players, i, language)
-            },
-            rounds: vec![],
+        let card = if is_dummy_double_player(i, number_of_players) {
+            Card { name: "-".to_string(), image: &[] }
+        } else {
+            get_player_card(number_of_players, i, language)
         };
-        tournament.iter().for_each(|r| {
-            let dm = r.matches.iter().find(|dm| {
-                match dm {
-                    Match::SingleMatch { .. } => {false}
-                    Match::DoubleMatch { double_a, double_b } => {
-                        double_a.0 == i || double_a.1 == i || double_b.0 == i || double_b.1 == i
-                    }
+        let rounds = tournament.iter().map(|r| {
+            let position = r.matches.iter().position(|m| match m {
+                Match::SingleMatch { .. } => false,
+                Match::DoubleMatch { double_a, double_b } => {
+                    double_a.0 == i || double_a.1 == i || double_b.0 == i || double_b.1 == i
                 }
             });
-            let match_container = if is_byes(number_of_players, dm, draw_option.clone()) {
-                MatchContainerDouble {
-                    is_bye: true,
-                    me: i,
-                    mate: i,
-                    opponents_a: i,
-                    opponents_b: i,
-                    table: String::from(""),
-                    iteration: None,
+            match position {
+                Some(position) if !is_double_bye(number_of_players, &r.matches[position], &draw_option) => {
+                    let (me, mate, opponent_a, opponent_b) = get_other_player(number_of_players, i, &r.matches[position]);
+                    let (table, sub_round) = table_of(tables, r, position, sub_rounds);
+                    RoundEntry { is_bye: false, me: vec![me, mate], opponents: vec![opponent_a, opponent_b], table, sub_round }
                 }
-            } else {
-                let p = dm.unwrap();
-                let other_player = get_other_player(number_of_players, i, p);
-                let position = r.matches.iter().position(|dm| {
-                    match (p, dm) {
-                        (Match::DoubleMatch { double_a: p_double_a, double_b: p_double_b }, Match::DoubleMatch { double_a: dm_double_a, double_b: dm_double_b }) => {
-                            dm_double_a == p_double_a && dm_double_b == p_double_b
-                        }
-                        _ => false
-                    }
-                }).unwrap();
-                let table = tables.get(r.round_number).unwrap().get(position).unwrap();
-                MatchContainerDouble {
-                    is_bye: false,
-                    me: other_player.0,
-                    mate: other_player.1,
-                    opponents_a: other_player.2,
-                    opponents_b: other_player.3,
-                    table: format!("{}", table.table_number + 1),
-                    iteration: if number_of_tables >= number_of_players / 4 { None } else { Some(format!("{}", table.occupied_number + 1)) },
-                }
-            };
-            player.rounds.push(match_container)
-        });
-        players.insert(i, player);
+                _ => bye(),
+            }
+        }).collect();
+        players.insert(i, PlayerSheet { card, rounds });
     }
 
-    create_pdf_double_tournament(document_name, players, language)
+    create_pdf(document_name, &DOUBLE_INTRO, players, language)
 }
 
+pub(crate) fn create_route_cards_for_single(tournament: &[Round], tables: &[Vec<Table>], number_of_players: usize, number_of_tables: usize, language: Language) -> Vec<u8> {
+    let document_name = format!("Single Tournament for {} players on {} tables", number_of_players, number_of_tables);
+    let sub_rounds = has_sub_rounds(tables);
 
-fn is_byes(number_of_players: usize, dm: Option<&Match>, draw_option: DrawOption) -> bool {
-    match dm {
-        None => true,
-        Some(dm) => match dm {
-            Match::DoubleMatch { double_a, double_b }
-                if (is_dummy_double_player(double_a.0, number_of_players) || is_dummy_double_player(double_a.1, number_of_players) ||
-                    is_dummy_double_player(double_b.0, number_of_players) || is_dummy_double_player(double_b.1, number_of_players)) => {
-                    match draw_option {
-                        DrawOption::AllInAction => { false }
-                        DrawOption::ForceDoubleOnly => { true }
-                        DrawOption::ValidCompositionsOnly => {
-                            let bool_vec = [is_dummy_double_player(double_a.0, number_of_players),
-                                is_dummy_double_player(double_a.1, number_of_players),
-                                is_dummy_double_player(double_b.0, number_of_players),
-                                is_dummy_double_player(double_b.1, number_of_players)];
-                            let dummy_player_number = bool_vec.iter().filter(|b| **b).count();
-                            dummy_player_number % 2 != 0
-                        }
-                    }
+    let players = (0..number_of_players).map(|i| {
+        let rounds = tournament.iter().map(|r| {
+            let found = r.matches.iter().enumerate().find_map(|(position, m)| match m {
+                Match::SingleMatch { a, b } if *a == i => Some((position, *b)),
+                Match::SingleMatch { a, b } if *b == i => Some((position, *a)),
+                _ => None,
+            });
+            match found {
+                Some((position, opponent)) if opponent < number_of_players => {
+                    let (table, sub_round) = table_of(tables, r, position, sub_rounds);
+                    RoundEntry { is_bye: false, me: vec![i], opponents: vec![opponent], table, sub_round }
                 }
-            _ => false
-        },
-    }
+                _ => bye(),
+            }
+        }).collect();
+        (i, PlayerSheet { card: get_player_card(number_of_players, i, language), rounds })
+    }).collect();
+
+    create_pdf(document_name, &SINGLE_INTRO, players, language)
 }
 
 fn get_other_player(number_of_players: usize, i: usize, p: &Match) -> (usize, usize, usize, usize) {
@@ -146,46 +150,7 @@ fn get_other_player(number_of_players: usize, i: usize, p: &Match) -> (usize, us
     }
 }
 
-fn is_dummy_double_player(i: usize, number_of_players: usize) -> bool {
-    if number_of_players % 4 == 1 {
-        i == number_of_players || i == number_of_players + 1 || i == number_of_players + 2
-    } else if number_of_players % 4 == 2 {
-        i == number_of_players || i == number_of_players + 1
-    } else if number_of_players % 4 == 3 {
-        i == number_of_players
-    } else {
-        false
-    }
-}
-
-fn get_player_card(number_of_player: usize, player_number: usize, language: Language) -> Card {
-    let alphabet: Vec<char> = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".chars().collect();
-
-    let name_extension = if number_of_player >= 52 {
-        let div = player_number / 51;
-        if div < 26 { Some(alphabet.get(div).unwrap().to_string()) } else { None }
-    } else { None };
-
-    let name = match name_extension {
-        None => {
-            match language {
-                Language::DE => { CARD_NAME_MAP_DE.get(player_number % 51).unwrap().to_string() }
-                Language::EN => { CARD_NAME_MAP_EN.get(player_number % 51).unwrap().to_string() }
-            }
-        }
-        Some(e) => {
-            match language {
-                Language::DE => { format!("{} {}", CARD_NAME_MAP_DE.get(player_number % 51).unwrap(), e) }
-                Language::EN => { format!("{} {}", CARD_NAME_MAP_EN.get(player_number % 51).unwrap(), e) }
-            }
-        }
-    };
-
-
-    Card { name, image: get_card_image(player_number % 51) }
-}
-
-fn create_pdf_double_tournament(title: String, players: BTreeMap<usize, PlayerContainerDouble>, language: Language) -> Vec<u8> {
+fn create_pdf(title: String, texts: &Intro, players: BTreeMap<usize, PlayerSheet>, language: Language) -> Vec<u8> {
     let page_width = 297.0;
     let page_height = 210.0;
 
@@ -199,12 +164,12 @@ fn create_pdf_double_tournament(title: String, players: BTreeMap<usize, PlayerCo
     p1_layer.set_font(&helvetica_bold, 30.0);
     p1_layer.set_line_height(34.0);
     p1_layer.set_text_cursor(Mm(20.0), Mm(275.0));
-    p1_layer.write_text(get_language_value(language, TITLE_SOCIAL_DOUBLE), &helvetica_bold);
+    p1_layer.write_text(get_language_value(language, texts.title), &helvetica_bold);
     p1_layer.add_line_break();
     // Opening
     p1_layer.set_font(&helvetica_regular, 10.0);
     p1_layer.set_line_height(12.0);
-    let text_source_multiline = get_language_value(language, INTRO_SOCIAL_DOUBLE);
+    let text_source_multiline = get_language_value(language, texts.intro);
     for line in text_source_multiline.lines() {
         p1_layer.write_text(line, &helvetica_regular);
         p1_layer.add_line_break();
@@ -215,7 +180,7 @@ fn create_pdf_double_tournament(title: String, players: BTreeMap<usize, PlayerCo
     p1_layer.set_line_height(22.0);
     p1_layer.add_line_break();
     p1_layer.set_line_height(18.0);
-    p1_layer.write_text(get_language_value(language, SUBTITLE_SOCIAL_SUM_DOUBLE), &helvetica_bold);
+    p1_layer.write_text(get_language_value(language, texts.subtitle), &helvetica_bold);
     p1_layer.set_line_height(22.0);
     p1_layer.add_line_break();
 
@@ -224,7 +189,7 @@ fn create_pdf_double_tournament(title: String, players: BTreeMap<usize, PlayerCo
     p1_layer.set_line_height(12.0);
     p1_layer.write_text(get_language_value(language, IMPL_PROPOSAL), &helvetica_bold);
     p1_layer.set_font(&helvetica_regular, 10.0);
-    let text_source_multiline = get_language_value(language, IMPL_PROPOSAL_SOCIAL_DOUBLE);
+    let text_source_multiline = get_language_value(language, texts.implementation);
     for line in text_source_multiline.lines() {
         p1_layer.write_text(line, &helvetica_regular);
         p1_layer.add_line_break();
@@ -251,7 +216,7 @@ fn create_pdf_double_tournament(title: String, players: BTreeMap<usize, PlayerCo
     p1_layer.add_line_break();
     p1_layer.write_text(get_language_value(language, SPECIAL_BEFORE_ROUND_TITLE_SOCIAL_DOUBLE), &helvetica_regular);
     p1_layer.add_line_break();
-    let text_source_multiline = get_language_value(language, SPECIAL_BEFORE_ROUND_CONTENT_SOCIAL_DOUBLE);
+    let text_source_multiline = get_language_value(language, texts.before_round);
     for line in text_source_multiline.lines() {
         p1_layer.write_text("    + ", &helvetica_regular);
         p1_layer.write_text(line, &helvetica_regular);
@@ -261,7 +226,7 @@ fn create_pdf_double_tournament(title: String, players: BTreeMap<usize, PlayerCo
     p1_layer.add_line_break();
     p1_layer.write_text(get_language_value(language, SPECIAL_AFTER_ROUND_TITLE_SOCIAL_DOUBLE), &helvetica_regular);
     p1_layer.add_line_break();
-    let text_source_multiline = get_language_value(language, SPECIAL_AFTER_ROUND_CONTENT_SOCIAL_DOUBLE);
+    let text_source_multiline = get_language_value(language, texts.after_round);
     for line in text_source_multiline.lines() {
         p1_layer.write_text("    + ", &helvetica_regular);
         p1_layer.write_text(line, &helvetica_regular);
@@ -272,7 +237,7 @@ fn create_pdf_double_tournament(title: String, players: BTreeMap<usize, PlayerCo
     p1_layer.set_font(&helvetica_bold, 10.0);
     p1_layer.write_text(get_language_value(language, ALTERNATIVE), &helvetica_bold);
     p1_layer.set_font(&helvetica_regular, 10.0);
-    let text_source_multiline = get_language_value(language, ALTERNATIVE_ONE_SOCIAL_DOUBLE);
+    let text_source_multiline = get_language_value(language, texts.alternatives[0]);
     for line in text_source_multiline.lines() {
         p1_layer.write_text(line, &helvetica_regular);
         p1_layer.add_line_break();
@@ -281,7 +246,7 @@ fn create_pdf_double_tournament(title: String, players: BTreeMap<usize, PlayerCo
     p1_layer.set_font(&helvetica_bold, 10.0);
     p1_layer.write_text(get_language_value(language, ALTERNATIVE), &helvetica_bold);
     p1_layer.set_font(&helvetica_regular, 10.0);
-    let text_source_multiline = get_language_value(language, ALTERNATIVE_TWO_SOCIAL_DOUBLE);
+    let text_source_multiline = get_language_value(language, texts.alternatives[1]);
     for line in text_source_multiline.lines() {
         p1_layer.write_text(line, &helvetica_regular);
         p1_layer.add_line_break();
@@ -290,7 +255,7 @@ fn create_pdf_double_tournament(title: String, players: BTreeMap<usize, PlayerCo
     p1_layer.set_font(&helvetica_bold, 10.0);
     p1_layer.write_text(get_language_value(language, ALTERNATIVE), &helvetica_bold);
     p1_layer.set_font(&helvetica_regular, 10.0);
-    let text_source_multiline = get_language_value(language, ALTERNATIVE_THREE_SOCIAL_DOUBLE);
+    let text_source_multiline = get_language_value(language, texts.alternatives[2]);
     for line in text_source_multiline.lines() {
         p1_layer.write_text(line, &helvetica_regular);
         p1_layer.add_line_break();
@@ -407,11 +372,8 @@ fn create_pdf_double_tournament(title: String, players: BTreeMap<usize, PlayerCo
             };
 
             current_layer.add_line(line);
-            if r.1.iteration.is_some() {
-                current_layer.use_text(format!("{} {:?}-{}", get_language_value(language, ROUND), r.0 + 1, r.1.iteration.clone().unwrap()), 18.0, Mm(p1_x + 2.0), Mm(p1_y - 6.0), &helvetica_bold);
-            } else {
-                current_layer.use_text(format!("{} {:?}", get_language_value(language, ROUND), r.0 + 1), 18.0, Mm(p1_x + 5.0), Mm(p1_y - 6.0), &helvetica_bold);
-            }
+            let label = round_label(&get_language_value(language, ROUND), r.0, r.1.sub_round);
+            current_layer.use_text(label, 18.0, Mm(p1_x + if r.1.sub_round.is_some() { 2.0 } else { 5.0 }), Mm(p1_y - 6.0), &helvetica_bold);
             if !r.1.is_bye {
                 current_layer.use_text(format!("{} {}", get_language_value(language, TABLE), r.1.table), 18.0, Mm(p1_x + 37.0), Mm(p1_y - 6.0), &helvetica_bold);
             }
@@ -424,26 +386,26 @@ fn create_pdf_double_tournament(title: String, players: BTreeMap<usize, PlayerCo
             };
             current_layer.add_line(line2);
 
-            let dummy = get_dummy_double_player();
-
-            let me = players.get(&r.1.me).unwrap_or(&dummy);
-            let mate = players.get(&r.1.mate).unwrap_or(&dummy);
-            let o_a = players.get(&r.1.opponents_a).unwrap_or(&dummy);
-            let o_b = players.get(&r.1.opponents_b).unwrap_or(&dummy);
-
-            let pos_me = (p1_x + 2.0, p1_y - 14.0);
-            let pos_mate = (p1_x + 2.0, p1_y - 19.0);
-            let pos_o_a = (p1_x + width_one_round_table / 2.0 + 6.0, p1_y - 14.0);
-            let pos_o_b = (p1_x + width_one_round_table / 2.0 + 6.0, p1_y - 19.0);
+            let name = |id: Option<&usize>| -> String {
+                id.and_then(|id| players.get(id)).map_or("-".to_string(), |p| p.card.name.clone())
+            };
+            let left_x = p1_x + 2.0;
+            let right_x = p1_x + width_one_round_table / 2.0 + 6.0;
             let pos_vs = (p1_x + width_one_round_table / 2.0 - 3.0, p1_y - 17.0);
 
             if r.1.is_bye {
                 current_layer.use_text(get_language_value(language, BYE), 18.0, Mm(p1_x + 5.0), Mm(pos_vs.1), &helvetica_bold);
             } else {
-                current_layer.use_text(me.card.name.to_string(), 10.0, Mm(pos_me.0), Mm(pos_me.1), &helvetica_regular);
-                current_layer.use_text(mate.card.name.to_string(), 10.0, Mm(pos_mate.0), Mm(pos_mate.1), &helvetica_regular);
-                current_layer.use_text(o_a.card.name.to_string(), 10.0, Mm(pos_o_a.0), Mm(pos_o_a.1), &helvetica_regular);
-                current_layer.use_text(o_b.card.name.to_string(), 10.0, Mm(pos_o_b.0), Mm(pos_o_b.1), &helvetica_regular);
+                if r.1.me.len() == 1 {
+                    // single match: one name on each side, centered vertically
+                    current_layer.use_text(name(r.1.me.first()), 10.0, Mm(left_x), Mm(pos_vs.1), &helvetica_regular);
+                    current_layer.use_text(name(r.1.opponents.first()), 10.0, Mm(right_x), Mm(pos_vs.1), &helvetica_regular);
+                } else {
+                    current_layer.use_text(name(r.1.me.first()), 10.0, Mm(left_x), Mm(p1_y - 14.0), &helvetica_regular);
+                    current_layer.use_text(name(r.1.me.get(1)), 10.0, Mm(left_x), Mm(p1_y - 19.0), &helvetica_regular);
+                    current_layer.use_text(name(r.1.opponents.first()), 10.0, Mm(right_x), Mm(p1_y - 14.0), &helvetica_regular);
+                    current_layer.use_text(name(r.1.opponents.get(1)), 10.0, Mm(right_x), Mm(p1_y - 19.0), &helvetica_regular);
+                }
                 current_layer.use_text("vs.", 12.0, Mm(pos_vs.0), Mm(pos_vs.1), &helvetica_bold);
             }
 
@@ -469,9 +431,3 @@ fn create_pdf_double_tournament(title: String, players: BTreeMap<usize, PlayerCo
 }
 
 
-fn get_dummy_double_player() -> PlayerContainerDouble {
-    PlayerContainerDouble {
-        card: Card { name: "-".to_string(), image: &[] },
-        rounds: vec![],
-    }
-}

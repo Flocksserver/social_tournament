@@ -39,6 +39,17 @@ pub enum LanguageKey {
     HINT_TITLE_PRINT_SOCIAL_DOUBLE,
     HINT_CONTENT_PRINT_SOCIAL_DOUBLE,
     GREETING,
+    TITLE_SOCIAL_SINGLE,
+    INTRO_SOCIAL_SINGLE,
+    SUBTITLE_SOCIAL_SUM_SINGLE,
+    IMPL_PROPOSAL_SOCIAL_SINGLE,
+    SPECIAL_BEFORE_ROUND_CONTENT_SOCIAL_SINGLE,
+    SPECIAL_AFTER_ROUND_CONTENT_SOCIAL_SINGLE,
+    ALTERNATIVE_ONE_SOCIAL_SINGLE,
+    ALTERNATIVE_TWO_SOCIAL_SINGLE,
+    ALTERNATIVE_THREE_SOCIAL_SINGLE,
+    REFEREE_SHEET,
+    SET,
 }
 
 static DE_MAP: LazyLock<HashMap<LanguageKey, &'static str>> = LazyLock::new(|| {
@@ -70,6 +81,17 @@ static DE_MAP: LazyLock<HashMap<LanguageKey, &'static str>> = LazyLock::new(|| {
     m.insert(HINT_TITLE_PRINT_SOCIAL_DOUBLE, "Mein Tipp zum Drucken: ");
     m.insert(HINT_CONTENT_PRINT_SOCIAL_DOUBLE, "Drucke die Zettel auf normalem A4 Papier mit dem Layout \"2 auf eine Seite\". So\nhaben die Zettel eine handliche Größe haben für alle Teilnehmenden. Solltest du mehr als 12 Runden generiert\nhaben, so kannst du das resultierende A4 Blatt knicken - oder A5 mit Vorder- und Rückseite bedrucken.");
     m.insert(GREETING, "Viel Spaß beim Spielen und Ausprobieren!");
+    m.insert(TITLE_SOCIAL_SINGLE, "Das soziale Einzelturnier");
+    m.insert(INTRO_SOCIAL_SINGLE, "In diesem PDF-Satz findest du die Laufzettel, um ein soziales Einzelturnier zu spielen. Doch wieso \"sozial\"?\nDer Algorithmus lost jede Runde neue Gegnerinnen und Gegner aus. Solange es die Anzahl der Runden\nzulässt, spielst du gegen niemanden zweimal. Bei einer ungeraden Anzahl an Teilnehmenden hat in jeder\nRunde jemand ein Freilos.");
+    m.insert(SUBTITLE_SOCIAL_SUM_SINGLE, "Das soziale Einzel-Summen-Turnier");
+    m.insert(IMPL_PROPOSAL_SOCIAL_SINGLE, "In der Summen-Variante des Turniers geht es darum, am Ende die meisten Punkte\nzu haben. Jede Runde wird in einer von dir definierten Zeit gespielt. Beispiel 5 Minuten. Aufgeschlagen wird\nwie gewohnt im Wechsel nach jeweils zwei Punkten. Die Punkte werden weitergezählt, sodass am Ende der\n5 Minuten ein Ergebnis (Beispiel: 18:12) feststeht. Dieses wird in dem Laufzettel eingetragen. Das Rundenende\nwird durch die Turnierleitung angesagt. Ich würde die Regel empfehlen, den laufenden Ballwechsel bei\n\"Rundenende\" noch ausspielen zu lassen.");
+    m.insert(SPECIAL_BEFORE_ROUND_CONTENT_SOCIAL_SINGLE, "Alle spielen mit ihrer Nicht-Schlaghand\nAufschlagpunkte zählen doppelt\nEs darf nur über die VH- oder RH-Diagonale gespielt werden\nPunkte nach einem Ballwechsel mit mehr als 5 Schlägen zählen doppelt");
+    m.insert(SPECIAL_AFTER_ROUND_CONTENT_SOCIAL_SINGLE, "Wer weniger Punkte hat, darf seine Punkte verdoppeln\nDie Punkte werden getauscht\nAlle mit Schuhgröße 37 und kleiner bekommen 10 extra Punkte");
+    m.insert(ALTERNATIVE_ONE_SOCIAL_SINGLE, "Du kannst im sozialen Einzel-Summen-Turnier statt einer festen Zeit eine exakt vorgegebene Anzahl\nan Punkten ausspielen lassen. Beispiel: Jede Runde werden genau 40 Punkte ausgespielt.");
+    m.insert(ALTERNATIVE_TWO_SOCIAL_SINGLE, "Das klassische Kreuzchen-Turnier - Hierbei lässt du eine beliebige Anzahl an Sätzen spielen.\nBei einem Sieg darfst du ein Kreuz und bei einer Niederlage einen Kreis eintragen.");
+    m.insert(ALTERNATIVE_THREE_SOCIAL_SINGLE, "Das klassische Einzelturnier - Hierbei lässt du eine beliebige Anzahl an Sätzen spielen und\ndas Ergebnis im Laufzettel vermerken.");
+    m.insert(REFEREE_SHEET, "Schiedsrichterzettel");
+    m.insert(SET, "Satz");
     m
 });
 
@@ -102,6 +124,17 @@ static EN_MAP: LazyLock<HashMap<LanguageKey, &'static str>> = LazyLock::new(|| {
     m.insert(HINT_TITLE_PRINT_SOCIAL_DOUBLE, "My tip for printing: ");
     m.insert(HINT_CONTENT_PRINT_SOCIAL_DOUBLE, "Print the sheets on normal A4 paper with the layout \"2 on a page\". This way the sheets\nwill have a handy size for all participants. If you have generated more than 12 rounds, you can fold the\nresulting A4 sheet - or print A5 with front and back.");
     m.insert(GREETING, "Have fun playing and trying it out!");
+    m.insert(TITLE_SOCIAL_SINGLE, "The social singles tournament");
+    m.insert(INTRO_SOCIAL_SINGLE, "In this PDF set you will find the routing cards to play a social singles tournament. But why \"social\"?\nThe algorithm draws new opponents for you every round. As long as the number of rounds allows it, you\nwill not play against anyone twice. With an odd number of participants, someone has a bye in every round.");
+    m.insert(SUBTITLE_SOCIAL_SUM_SINGLE, "The social singles sum-up tournament");
+    m.insert(IMPL_PROPOSAL_SOCIAL_SINGLE, "In the summation variant of the tournament, the goal is to have the most points\nat the end. Each round is played in a time defined by you. Example 5 minutes. The serve changes after every\ntwo points as usual. The points will continue to be counted so that at the end of the 5 minutes there is a\nresult (example: 18:12). This is entered in the running card. The end of the round is announced by the\ntournament management. I would recommend the rule to let the current rally still play out at \"end of round\".");
+    m.insert(SPECIAL_BEFORE_ROUND_CONTENT_SOCIAL_SINGLE, "All players play with their non-stroke hand\nService points count double\nIt is allowed to play only over the VH or RH diagonal\nPoints after a rally with more than 5 strokes count double");
+    m.insert(SPECIAL_AFTER_ROUND_CONTENT_SOCIAL_SINGLE, "The player with less points may double their points\nThe points are exchanged\nAll with shoe size 37 and smaller get 10 extra points");
+    m.insert(ALTERNATIVE_ONE_SOCIAL_SINGLE, "You can have an exact number of points played out in the social singles sum tournament instead\nof a fixed time. Example: Exactly 40 points are played out each round.");
+    m.insert(ALTERNATIVE_TWO_SOCIAL_SINGLE, "The classic cross tournament - Here you let play any number of sets. In case of a win you\nmay enter a cross and in case of a loss a circle.");
+    m.insert(ALTERNATIVE_THREE_SOCIAL_SINGLE, "The classic singles tournament - Here you let play any number of sets and record the result in\nthe running card.");
+    m.insert(REFEREE_SHEET, "Referee sheet");
+    m.insert(SET, "Set");
     m
 });
 
