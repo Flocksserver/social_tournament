@@ -110,14 +110,19 @@ The library combines two methods and keeps the better result:
    group are chosen.
 
 With the construction, schedules without any repetition reach the theoretical maximum of
-`(players - 1) / 3` rounds for 54 of the 148 combinations of 16 to 100 players and special groups,
-for example for 24, 28, 36, 40, 48, 52, 60, 64, 72, 76, 84, 88, 96 and 100 players (24 players:
-7 rounds, 40: 13, 100: 33), and stay at most a few rounds below it otherwise. Local search alone
-and the published metaheuristics for the social golfer problem stop several rounds earlier
-(28 players: 7 rounds, 40 players: 10).
-For 32 players (and 31, the missing player becomes the dummy) the library uses the known
-10-round solution of the original social golfer problem by Aguado (2004), which the construction
-does not find.
+`(players - 1) / 3` rounds for 67 of the 148 combinations of 16 to 100 players and special groups,
+for example for 24, 28, 36, 40, 44, 48, 52, 56, 60, 64, 68, 72, 76, 80, 84, 88, 96 and 100 players
+(24 players: 7 rounds, 40: 13, 100: 33), and stay at most a few rounds below it otherwise. Local
+search alone and the published metaheuristics for the social golfer problem stop several rounds
+earlier (28 players: 7 rounds, 40 players: 10).
+Some schedules are known from design theory but not found by the construction. The library
+contains them, they are used for their number of players and one player less (the missing player
+becomes the dummy):
+
+* 32 players, 10 rounds: the solution of the original social golfer problem by Aguado (2004),
+* 44, 56, 68 and 80 players with 14, 18, 22 and 26 rounds (everybody meets everybody but one) and
+  92 players with 29 rounds, from the [BoRAT](https://alicemiller2.github.io/borat_git_pages/)
+  database of Miller, Valkov and Abel (2025).
 With more rounds than that, the construction builds whist tournaments: partners never repeat.
 
 As a result
@@ -155,6 +160,8 @@ Tournament matches take place on tables in a room or gym. If the tournament is d
 matches in each round to available tables. Specify how many tables you can provide for the tournament in your room or gym. 
 The algorithm ensures that enough sub-rounds are formed. You can specify the forming method by providing the DistributionOption. 
 Depending on the option you choose, can have as many matches as possible in a sub-round or mainly even matches in each sub-round.
+The players who have played in late sub-rounds most often so far play first, so everybody waits about equally often.
+Byes do not take a table.
 ```rust
 use social_tournament::{Round, SocialTournament, TournamentConfig, TableConfig};
 use social_tournament::table::Table;
@@ -219,10 +226,33 @@ let pdf: Vec<u8> = tournament.pdf.unwrap();
 Samples (20 players, 12 rounds, 10 tables, German): [route cards](https://github.com/Flocksserver/social_tournament/blob/master/sample.pdf),
 [referee sheets](https://github.com/Flocksserver/social_tournament/blob/master/sample_referee_sheets.pdf).
 
+### Player names
+The playing cards are the draw: shuffle them and deal them to the players. If you know the players
+in advance, you can print their names instead. Shuffle the list of names first, otherwise its order
+(by club, by strength, alphabetically) decides who plays with whom:
+```rust
+use social_tournament::{SocialTournament, TournamentConfig, TableConfig};
+use social_tournament::pdf::language::Language;
+
+let mut tournament = SocialTournament::new(TournamentConfig::Single {
+    number_of_players: 4,
+    number_of_rounds: 3,
+    table_config: TableConfig { available_tables: 2, distribution_option: None }
+});
+// already shuffled, players without a name keep their playing card
+tournament.set_player_names(["Lena", "Jonas", "Mia", "Paul"]);
+tournament.draw().unwrap();
+tournament.distribute().unwrap();
+tournament.create_referee_sheets_pdf(Language::EN).unwrap();
+```
+The referee sheets and the route cards show the names, the route card of a player still shows the
+playing card and prints the name below it.
+
 ### Schedule and quality
 To show the schedule before creating PDFs, `matches()` gives the matches as they are played (round, sub-round,
 table and players, without placeholders), `byes()` the players without a match in every round and `player_name()`
-the playing card name of a player. `statistics()` tells how good the draw is:
+the name of a player. `statistics()` tells how good the draw is, including how often a player plays in the
+last sub-round:
 ```rust
 use social_tournament::{SocialTournament, TournamentConfig, TableConfig};
 

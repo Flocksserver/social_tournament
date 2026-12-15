@@ -1,4 +1,5 @@
-use crate::Round;
+use crate::{Match, Round};
+use std::collections::HashMap;
 
 /// Distribution options take effect only if the number of tables is not sufficient to play the
 /// matches in one round.
@@ -34,47 +35,115 @@ pub struct Table {
 /// that enough sub-rounds are formed. You can specify the forming method by providing the
 /// [DistributionOption]. Depending on the option you choose, can have as many matches as possible
 /// in a sub-round or mainly even matches in each sub-round.
-pub(crate) fn distribute_tables(tournament: &[Round], available_tables: usize, distribution_option: Option<DistributionOption>) -> Vec<Vec<Table>> {
-    let number_of_matches = tournament.first().unwrap_or(&Round { round_number: 0, matches: vec![] }).matches.len();
-    let option = if number_of_matches <= available_tables {
-        None
-    } else {
-        Some(distribution_option.unwrap_or(DistributionOption::FillUp))
-    };
-
-    let mut tables: Vec<Vec<Table>> = Vec::new();
-    let number_of_sub_rounds = number_of_matches.div_ceil(available_tables);
-    tournament.iter().for_each(|r| {
-        let mut tables_for_current_round: Vec<Table> = Vec::new();
-        for i in r.matches.iter().enumerate() {
-            tables_for_current_round.push(get_table_distribution(i.0, available_tables, number_of_sub_rounds, number_of_matches, option.clone()))
+///
+/// `players` gives the players of a match, or `None` if it is not played (a bye). Byes get no
+/// table of their own. If a round is played in sub-rounds, the players who have played late
+/// most often so far play first, so that everybody waits about equally often.
+pub(crate) fn distribute_tables(
+    tournament: &[Round],
+    available_tables: usize,
+    distribution_option: Option<DistributionOption>,
+    players: impl Fn(&Match) -> Option<Vec<usize>>,
+) -> Vec<Vec<Table>> {
+    let option = distribution_option.unwrap_or(DistributionOption::FillUp);
+    // sum of the sub-rounds a player has played in so far
+    let mut waited: HashMap<usize, i64> = HashMap::new();
+    tournament.iter().map(|round| {
+        let played: Vec<(usize, Vec<usize>)> = round.matches.iter().enumerate()
+            .filter_map(|(i, m)| players(m).map(|p| (i, p)))
+            .collect();
+        let capacities = sub_round_capacities(played.len(), available_tables, &option);
+        let sub_rounds = assign_sub_rounds(&played, &capacities, &waited);
+        let mut tables = vec![Table { table_number: 0, occupied_number: 0 }; round.matches.len()];
+        let mut next_table = vec![0; capacities.len()];
+        for ((position, match_players), &sub_round) in played.iter().zip(&sub_rounds) {
+            tables[*position] = Table { table_number: next_table[sub_round], occupied_number: sub_round };
+            next_table[sub_round] += 1;
+            for p in match_players {
+                *waited.entry(*p).or_default() += sub_round as i64;
+            }
         }
-        tables.push(tables_for_current_round);
-    });
-    tables
+        tables
+    }).collect()
 }
 
-fn get_table_distribution(iteration: usize, available_tables: usize, number_of_sub_rounds: usize, number_of_matches: usize, option: Option<DistributionOption>) -> Table {
-    let tn_on = match option.clone() {
-        None => { (iteration % available_tables, iteration / available_tables) }
-        Some(o) => {
-            match o {
-                DistributionOption::FillUp => { (iteration % available_tables, iteration / available_tables) }
-                DistributionOption::Evenly => {
-                    let evenly_factor = (number_of_matches as f64 / number_of_sub_rounds as f64).ceil() as usize;
-                    (iteration % evenly_factor, iteration / evenly_factor)
+/// Number of matches in each sub-round.
+fn sub_round_capacities(matches: usize, available_tables: usize, option: &DistributionOption) -> Vec<usize> {
+    if matches == 0 {
+        return vec![];
+    }
+    let sub_rounds = matches.div_ceil(available_tables);
+    let per_sub_round = match option {
+        DistributionOption::FillUp => available_tables,
+        DistributionOption::Evenly => matches.div_ceil(sub_rounds),
+    };
+    (0..sub_rounds).map(|k| per_sub_round.min(matches - k * per_sub_round)).collect()
+}
+
+/// The sub-round of every match: those whose players have waited most play first, then pairs
+/// of matches are swapped as long as the waiting gets more even (smaller sum of squares).
+fn assign_sub_rounds(played: &[(usize, Vec<usize>)], capacities: &[usize], waited: &HashMap<usize, i64>) -> Vec<usize> {
+    let waited_of = |p: &usize| waited.get(p).copied().unwrap_or(0);
+    let mut order: Vec<usize> = (0..played.len()).collect();
+    order.sort_by_key(|&m| (std::cmp::Reverse(played[m].1.iter().map(waited_of).sum::<i64>()), m));
+    let mut sub_round = vec![0; played.len()];
+    let mut slots = capacities.iter().enumerate().flat_map(|(k, &c)| std::iter::repeat_n(k, c));
+    for &m in &order {
+        sub_round[m] = slots.next().expect("a slot for every match");
+    }
+    // change of the sum of squares if the players of match m play in sub-round k instead
+    let cost = |m: usize, k: usize| -> i64 {
+        played[m].1.iter().map(|p| {
+            let w = waited_of(p) + k as i64;
+            w * w
+        }).sum()
+    };
+    let mut improved = true;
+    while improved {
+        improved = false;
+        for a in 0..played.len() {
+            for b in (a + 1)..played.len() {
+                let (ka, kb) = (sub_round[a], sub_round[b]);
+                if ka != kb && cost(a, kb) + cost(b, ka) < cost(a, ka) + cost(b, kb) {
+                    sub_round.swap(a, b);
+                    improved = true;
                 }
             }
         }
-    };
-    Table { table_number: tn_on.0, occupied_number: tn_on.1 }
+    }
+    sub_round
 }
 
 #[cfg(test)]
 mod tests {
     use crate::table::{distribute_tables, DistributionOption};
     use crate::Match::{DoubleMatch, SingleMatch};
-    use crate::Round;
+    use crate::{Match, Round};
+
+    fn all_players(m: &Match) -> Option<Vec<usize>> {
+        Some(match m {
+            SingleMatch { a, b } => vec![*a, *b],
+            DoubleMatch { double_a, double_b } => vec![double_a.0, double_a.1, double_b.0, double_b.1],
+        })
+    }
+
+    /// Every round has the same number of matches in each sub-round, and the tables of a
+    /// sub-round are numbered from 0 without gaps.
+    fn assert_valid_sub_rounds(tables: &[Vec<crate::table::Table>]) {
+        let sizes = |round: &Vec<crate::table::Table>| {
+            let mut sizes = vec![0; round.iter().map(|t| t.occupied_number + 1).max().unwrap_or(0)];
+            round.iter().for_each(|t| sizes[t.occupied_number] += 1);
+            sizes
+        };
+        for round in tables {
+            assert_eq!(sizes(round), sizes(&tables[0]));
+            for (sub_round, &size) in sizes(round).iter().enumerate() {
+                let mut numbers: Vec<usize> = round.iter().filter(|t| t.occupied_number == sub_round).map(|t| t.table_number).collect();
+                numbers.sort_unstable();
+                assert_eq!(numbers, (0..size).collect::<Vec<_>>());
+            }
+        }
+    }
 
     fn get_double_data() -> Vec<Round> {
         vec![
@@ -145,7 +214,7 @@ mod tests {
     #[test]
     fn distribute_double_enough_tables() {
         let data = get_double_data();
-        let tables = distribute_tables(&data, 9, None);
+        let tables = distribute_tables(&data, 9, None, all_players);
         assert_eq!(tables.len(), data.len());
         assert_eq!(tables.first().unwrap().len(), data.first().unwrap().matches.len());
         tables.iter().for_each(|t_round| {
@@ -156,10 +225,12 @@ mod tests {
     #[test]
     fn distribute_double_not_enough_tables_none_option() {
         let data = get_double_data();
-        let tables = distribute_tables(&data, 3, None);
+        let tables = distribute_tables(&data, 3, None, all_players);
         assert_eq!(tables.len(), data.len());
         assert_eq!(tables.first().unwrap().len(), data.first().unwrap().matches.len());
-        tables.iter().for_each(|t_round| {
+        // the first round in the order of the matches, the others by waiting
+        assert_valid_sub_rounds(&tables);
+        tables[..1].iter().for_each(|t_round| {
             for t in t_round.iter().enumerate() {
                 match t.0 {
                     0 => assert_eq!(t.1.occupied_number, 0),
@@ -180,10 +251,12 @@ mod tests {
     #[test]
     fn distribute_double_not_enough_tables_fill_up_option() {
         let data = get_double_data();
-        let tables = distribute_tables(&data, 4, Some(DistributionOption::FillUp));
+        let tables = distribute_tables(&data, 4, Some(DistributionOption::FillUp), all_players);
         assert_eq!(tables.len(), data.len());
         assert_eq!(tables.first().unwrap().len(), data.first().unwrap().matches.len());
-        tables.iter().for_each(|t_round| {
+        // the first round in the order of the matches, the others by waiting
+        assert_valid_sub_rounds(&tables);
+        tables[..1].iter().for_each(|t_round| {
             for t in t_round.iter().enumerate() {
                 match t.0 {
                     0 => assert_eq!(t.1.occupied_number, 0),
@@ -204,10 +277,12 @@ mod tests {
     #[test]
     fn distribute_double_not_enough_tables_evenly_option() {
         let data = get_double_data();
-        let tables = distribute_tables(&data, 4, Some(DistributionOption::Evenly));
+        let tables = distribute_tables(&data, 4, Some(DistributionOption::Evenly), all_players);
         assert_eq!(tables.len(), data.len());
         assert_eq!(tables.first().unwrap().len(), data.first().unwrap().matches.len());
-        tables.iter().for_each(|t_round| {
+        // the first round in the order of the matches, the others by waiting
+        assert_valid_sub_rounds(&tables);
+        tables[..1].iter().for_each(|t_round| {
             for t in t_round.iter().enumerate() {
                 match t.0 {
                     0 => assert_eq!(t.1.occupied_number, 0),
@@ -228,10 +303,12 @@ mod tests {
     #[test]
     fn distribute_double_not_enough_tables_evenly_option_uneven() {
         let data = get_double_data();
-        let tables = distribute_tables(&data, 6, Some(DistributionOption::Evenly));
+        let tables = distribute_tables(&data, 6, Some(DistributionOption::Evenly), all_players);
         assert_eq!(tables.len(), data.len());
         assert_eq!(tables.first().unwrap().len(), data.first().unwrap().matches.len());
-        tables.iter().for_each(|t_round| {
+        // the first round in the order of the matches, the others by waiting
+        assert_valid_sub_rounds(&tables);
+        tables[..1].iter().for_each(|t_round| {
             for t in t_round.iter().enumerate() {
                 match t.0 {
                     0 => assert_eq!(t.1.occupied_number, 0),
@@ -253,7 +330,7 @@ mod tests {
     #[test]
     fn distribute_single_enough_tables() {
         let data = get_single_data();
-        let tables = distribute_tables(&data, 9, None);
+        let tables = distribute_tables(&data, 9, None, all_players);
         assert_eq!(tables.len(), data.len());
         assert_eq!(tables.first().unwrap().len(), data.first().unwrap().matches.len());
         tables.iter().for_each(|t_round| {
@@ -264,10 +341,12 @@ mod tests {
     #[test]
     fn distribute_single_not_enough_tables_none_option() {
         let data = get_single_data();
-        let tables = distribute_tables(&data, 3, None);
+        let tables = distribute_tables(&data, 3, None, all_players);
         assert_eq!(tables.len(), data.len());
         assert_eq!(tables.first().unwrap().len(), data.first().unwrap().matches.len());
-        tables.iter().for_each(|t_round| {
+        // the first round in the order of the matches, the others by waiting
+        assert_valid_sub_rounds(&tables);
+        tables[..1].iter().for_each(|t_round| {
             for t in t_round.iter().enumerate() {
                 match t.0 {
                     0 => assert_eq!(t.1.occupied_number, 0),
@@ -288,10 +367,12 @@ mod tests {
     #[test]
     fn distribute_single_not_enough_tables_fill_up_option() {
         let data = get_single_data();
-        let tables = distribute_tables(&data, 4, Some(DistributionOption::FillUp));
+        let tables = distribute_tables(&data, 4, Some(DistributionOption::FillUp), all_players);
         assert_eq!(tables.len(), data.len());
         assert_eq!(tables.first().unwrap().len(), data.first().unwrap().matches.len());
-        tables.iter().for_each(|t_round| {
+        // the first round in the order of the matches, the others by waiting
+        assert_valid_sub_rounds(&tables);
+        tables[..1].iter().for_each(|t_round| {
             for t in t_round.iter().enumerate() {
                 match t.0 {
                     0 => assert_eq!(t.1.occupied_number, 0),
@@ -312,10 +393,12 @@ mod tests {
     #[test]
     fn distribute_single_not_enough_tables_evenly_option() {
         let data = get_single_data();
-        let tables = distribute_tables(&data, 4, Some(DistributionOption::Evenly));
+        let tables = distribute_tables(&data, 4, Some(DistributionOption::Evenly), all_players);
         assert_eq!(tables.len(), data.len());
         assert_eq!(tables.first().unwrap().len(), data.first().unwrap().matches.len());
-        tables.iter().for_each(|t_round| {
+        // the first round in the order of the matches, the others by waiting
+        assert_valid_sub_rounds(&tables);
+        tables[..1].iter().for_each(|t_round| {
             for t in t_round.iter().enumerate() {
                 match t.0 {
                     0 => assert_eq!(t.1.occupied_number, 0),
@@ -336,10 +419,12 @@ mod tests {
     #[test]
     fn distribute_single_not_enough_tables_evenly_option_uneven() {
         let data = get_single_data();
-        let tables = distribute_tables(&data, 6, Some(DistributionOption::Evenly));
+        let tables = distribute_tables(&data, 6, Some(DistributionOption::Evenly), all_players);
         assert_eq!(tables.len(), data.len());
         assert_eq!(tables.first().unwrap().len(), data.first().unwrap().matches.len());
-        tables.iter().for_each(|t_round| {
+        // the first round in the order of the matches, the others by waiting
+        assert_valid_sub_rounds(&tables);
+        tables[..1].iter().for_each(|t_round| {
             for t in t_round.iter().enumerate() {
                 match t.0 {
                     0 => assert_eq!(t.1.occupied_number, 0),
@@ -367,12 +452,39 @@ mod tests {
             count
         };
         // 8 matches on 4 tables: two full sub-rounds with both options
-        let fill_up = distribute_tables(&[round(8)], 4, Some(DistributionOption::FillUp));
-        let evenly = distribute_tables(&[round(8)], 4, Some(DistributionOption::Evenly));
+        let fill_up = distribute_tables(&[round(8)], 4, Some(DistributionOption::FillUp), all_players);
+        let evenly = distribute_tables(&[round(8)], 4, Some(DistributionOption::Evenly), all_players);
         assert_eq!(per_sub_round(&fill_up), vec![4, 4]);
         assert_eq!(per_sub_round(&evenly), vec![4, 4]);
         // 10 matches on 8 tables: 8 + 2 or 5 + 5
-        assert_eq!(per_sub_round(&distribute_tables(&[round(10)], 8, Some(DistributionOption::FillUp))), vec![8, 2]);
-        assert_eq!(per_sub_round(&distribute_tables(&[round(10)], 8, Some(DistributionOption::Evenly))), vec![5, 5]);
+        assert_eq!(per_sub_round(&distribute_tables(&[round(10)], 8, Some(DistributionOption::FillUp), all_players)), vec![8, 2]);
+        assert_eq!(per_sub_round(&distribute_tables(&[round(10)], 8, Some(DistributionOption::Evenly), all_players)), vec![5, 5]);
+    }
+
+    #[test]
+    fn players_who_waited_play_first() {
+        // the same 3 matches in every round on 2 tables: the waiting moves around
+        let round = |r: usize| Round { round_number: r, matches: (0..3).map(|i| SingleMatch { a: 2 * i, b: 2 * i + 1 }).collect() };
+        let rounds: Vec<Round> = (0..6).map(round).collect();
+        let tables = distribute_tables(&rounds, 2, None, all_players);
+        assert_valid_sub_rounds(&tables);
+        for m in 0..3 {
+            let late = tables.iter().filter(|round| round[m].occupied_number == 1).count();
+            assert_eq!(late, 2, "match {m}");
+        }
+    }
+
+    #[test]
+    fn byes_get_no_table() {
+        let rounds = vec![Round { round_number: 0, matches: (0..5).map(|i| SingleMatch { a: 2 * i, b: 2 * i + 1 }).collect() }];
+        // the last match is a bye: 4 matches fit on 4 tables
+        let tables = distribute_tables(&rounds, 4, None, |m| match m {
+            SingleMatch { a: 8, .. } => None,
+            m => all_players(m),
+        });
+        assert!(tables[0].iter().all(|t| t.occupied_number == 0));
+        let mut numbers: Vec<usize> = tables[0][..4].iter().map(|t| t.table_number).collect();
+        numbers.sort_unstable();
+        assert_eq!(numbers, vec![0, 1, 2, 3]);
     }
 }

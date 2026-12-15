@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.10.0
+
+### New
+
+- Known schedules for 44, 56, 68 and 80 players reach the most rounds possible (14, 18, 22 and 26,
+  everybody meets everybody but one), and 92 players get 29 rounds (0.9: 13, 17, 20, 24 and 27).
+  The same holds with one player less. They are resolvable designs from the BoRAT database of
+  Miller, Valkov and Abel. Perfect schedules now reach `(players - 1) / 3` rounds for 67 of the
+  148 combinations of 16 to 100 players and special groups (0.9: 54).
+- `SocialTournament::set_player_names()`: names printed on the route cards and referee sheets
+  instead of the playing cards. Long names are shrunk or shortened, characters the PDF fonts do
+  not know are replaced (for example "Ł" by "L").
+- `Statistics::matches_in_last_sub_round`: the fewest and most matches of a player in the last
+  sub-round of a round, once the tables are distributed.
+
+### Changed
+
+- With fewer tables than matches, the players who have played in late sub-rounds most often play
+  first. Before, the sub-round only depended on the position of the match, so in rotational
+  schedules the same players played last in almost every round (44 players on 7 tables: between
+  0 and 11 of 14 rounds, now between 4 and 6).
+- Byes no longer take a table, which could cause an unnecessary sub-round.
+- `Statistics` has a new field.
+
 ## 0.9.1
 
 ### New

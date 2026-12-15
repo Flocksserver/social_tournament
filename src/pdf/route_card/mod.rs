@@ -2,6 +2,7 @@ use printpdf::{Mm, Line, Point, Image, BuiltinFont, PdfDocument, ImageTransform,
 use crate::pdf::language::{get_language_value, Language, LanguageKey};
 use crate::pdf::language::LanguageKey::*;
 use crate::pdf::playing_cards::get_card_image;
+use crate::pdf::text::fit;
 use crate::pdf::{get_player_card, has_sub_rounds, is_double_bye, is_dummy_double_player, round_label, Card};
 use std::io::Cursor;
 use printpdf::image_crate::codecs::jpeg::JpegDecoder;
@@ -24,6 +25,8 @@ struct RoundEntry {
 #[derive(Debug, Clone)]
 struct PlayerSheet {
     card: Card,
+    /// The given name of the player, if any.
+    name: Option<String>,
     rounds: Vec<RoundEntry>,
 }
 
@@ -67,7 +70,7 @@ fn bye() -> RoundEntry {
     RoundEntry { is_bye: true, me: vec![], opponents: vec![], table: String::new(), sub_round: None }
 }
 
-pub(crate) fn create_route_cards_for_double(tournament: &[Round], tables: &[Vec<Table>], number_of_players: usize, draw_option: DrawOption, number_of_tables: usize, language: Language) -> Vec<u8> {
+pub(crate) fn create_route_cards_for_double(tournament: &[Round], tables: &[Vec<Table>], number_of_players: usize, draw_option: DrawOption, number_of_tables: usize, names: &[Option<String>], language: Language) -> Vec<u8> {
     let document_name = format!("Double Tournament for {} players on {} tables", number_of_players, number_of_tables);
     let sub_rounds = has_sub_rounds(tables);
 
@@ -96,13 +99,13 @@ pub(crate) fn create_route_cards_for_double(tournament: &[Round], tables: &[Vec<
                 _ => bye(),
             }
         }).collect();
-        players.insert(i, PlayerSheet { card, rounds });
+        players.insert(i, PlayerSheet { card, name: names.get(i).cloned().flatten(), rounds });
     }
 
     create_pdf(document_name, &DOUBLE_INTRO, players, language)
 }
 
-pub(crate) fn create_route_cards_for_single(tournament: &[Round], tables: &[Vec<Table>], number_of_players: usize, number_of_tables: usize, language: Language) -> Vec<u8> {
+pub(crate) fn create_route_cards_for_single(tournament: &[Round], tables: &[Vec<Table>], number_of_players: usize, number_of_tables: usize, names: &[Option<String>], language: Language) -> Vec<u8> {
     let document_name = format!("Single Tournament for {} players on {} tables", number_of_players, number_of_tables);
     let sub_rounds = has_sub_rounds(tables);
 
@@ -121,7 +124,7 @@ pub(crate) fn create_route_cards_for_single(tournament: &[Round], tables: &[Vec<
                 _ => bye(),
             }
         }).collect();
-        (i, PlayerSheet { card: get_player_card(number_of_players, i, language), rounds })
+        (i, PlayerSheet { card: get_player_card(number_of_players, i, language), name: names.get(i).cloned().flatten(), rounds })
     }).collect();
 
     create_pdf(document_name, &SINGLE_INTRO, players, language)
@@ -320,7 +323,13 @@ fn create_pdf(title: String, texts: &Intro, players: BTreeMap<usize, PlayerSheet
         current_layer.use_text(p.1.card.name.clone(), if language == Language::DE { 65.0 } else { 50.0 }, Mm(122.0), Mm(186.0), &helvetica_bold);
 
         // Player Name
-        current_layer.use_text("Name: _______________", 40.0, Mm(122.0), Mm(128.0), &helvetica_regular);
+        match &p.1.name {
+            Some(name) => {
+                let (name, size) = fit(&format!("Name: {}", name), 40.0, 16.0, page_width - 122.0 - 8.0, false);
+                current_layer.use_text(name, size, Mm(122.0), Mm(128.0), &helvetica_regular);
+            }
+            None => current_layer.use_text("Name: _______________", 40.0, Mm(122.0), Mm(128.0), &helvetica_regular),
+        }
 
 
         let rounds_per_page = 4;
@@ -386,8 +395,14 @@ fn create_pdf(title: String, texts: &Intro, players: BTreeMap<usize, PlayerSheet
             };
             current_layer.add_line(line2);
 
-            let name = |id: Option<&usize>| -> String {
-                id.and_then(|id| players.get(id)).map_or("-".to_string(), |p| p.card.name.clone())
+            let column_width = width_one_round_table / 2.0 - 8.0;
+            let name = |id: Option<&usize>| -> (String, f32) {
+                let name = id.and_then(|id| players.get(id)).map_or("-".to_string(), |p| p.name.clone().unwrap_or_else(|| p.card.name.clone()));
+                fit(&name, 10.0, 6.5, column_width, false)
+            };
+            let write = |id: Option<&usize>, x: f32, y: f32| {
+                let (name, size) = name(id);
+                current_layer.use_text(name, size, Mm(x), Mm(y), &helvetica_regular);
             };
             let left_x = p1_x + 2.0;
             let right_x = p1_x + width_one_round_table / 2.0 + 6.0;
@@ -398,13 +413,13 @@ fn create_pdf(title: String, texts: &Intro, players: BTreeMap<usize, PlayerSheet
             } else {
                 if r.1.me.len() == 1 {
                     // single match: one name on each side, centered vertically
-                    current_layer.use_text(name(r.1.me.first()), 10.0, Mm(left_x), Mm(pos_vs.1), &helvetica_regular);
-                    current_layer.use_text(name(r.1.opponents.first()), 10.0, Mm(right_x), Mm(pos_vs.1), &helvetica_regular);
+                    write(r.1.me.first(), left_x, pos_vs.1);
+                    write(r.1.opponents.first(), right_x, pos_vs.1);
                 } else {
-                    current_layer.use_text(name(r.1.me.first()), 10.0, Mm(left_x), Mm(p1_y - 14.0), &helvetica_regular);
-                    current_layer.use_text(name(r.1.me.get(1)), 10.0, Mm(left_x), Mm(p1_y - 19.0), &helvetica_regular);
-                    current_layer.use_text(name(r.1.opponents.first()), 10.0, Mm(right_x), Mm(p1_y - 14.0), &helvetica_regular);
-                    current_layer.use_text(name(r.1.opponents.get(1)), 10.0, Mm(right_x), Mm(p1_y - 19.0), &helvetica_regular);
+                    write(r.1.me.first(), left_x, p1_y - 14.0);
+                    write(r.1.me.get(1), left_x, p1_y - 19.0);
+                    write(r.1.opponents.first(), right_x, p1_y - 14.0);
+                    write(r.1.opponents.get(1), right_x, p1_y - 19.0);
                 }
                 current_layer.use_text("vs.", 12.0, Mm(pos_vs.0), Mm(pos_vs.1), &helvetica_bold);
             }
