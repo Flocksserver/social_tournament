@@ -2,6 +2,7 @@ mod playing_cards;
 pub mod language;
 pub(crate) mod referee_sheet;
 pub(crate) mod route_card;
+pub(crate) mod text;
 
 use crate::double::DrawOption;
 use crate::pdf::language::Language;
@@ -36,6 +37,11 @@ pub(crate) fn get_player_card(number_of_player: usize, player_number: usize, lan
     };
 
     Card { name, image: get_card_image(player_number % 51) }
+}
+
+/// The name printed for a player: the given name or the name of the playing card.
+pub(crate) fn display_name(card: &Card, names: &[Option<String>], player: usize) -> String {
+    names.get(player).cloned().flatten().unwrap_or_else(|| card.name.clone())
 }
 
 /// Ids >= `number_of_players` are placeholders for missing players in a double tournament.
