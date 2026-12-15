@@ -13,4 +13,4 @@ exclude = ["sample.pdf", "sample_referee_sheets.pdf", ".github", "Makefile", "*.
 [dependencies]
 round_robin_tournament = "0.3.1"
 thiserror = "2.0"
-printpdf = { version = "0.6", default-features = false, features = ["embedded_images"] }
+printpdf = { version = "0.7", default-features = false, features = ["embedded_images"] }
