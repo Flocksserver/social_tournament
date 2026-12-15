@@ -41,6 +41,10 @@ pub struct Statistics {
     pub fewest_byes: usize,
     /// The most byes of one player.
     pub most_byes: usize,
+    /// If the rounds are played in sub-rounds: the fewest and the most matches of one player in
+    /// the last sub-round of a round, when the others have finished already. `None` without
+    /// sub-rounds or if the tables are not distributed.
+    pub matches_in_last_sub_round: Option<(usize, usize)>,
 }
 
 /// The players of both sides of a match, without placeholders. `None` if nobody plays.
@@ -104,7 +108,7 @@ pub(crate) fn byes(rounds: &[Round], number_of_players: usize, draw_option: &Dra
     }).collect()
 }
 
-pub(crate) fn statistics(rounds: &[Round], number_of_players: usize, draw_option: &DrawOption) -> Statistics {
+pub(crate) fn statistics(rounds: &[Round], tables: Option<&[Vec<Table>]>, number_of_players: usize, draw_option: &DrawOption) -> Statistics {
     let n = number_of_players;
     let mut met = vec![0usize; n * n];
     let mut partners = vec![0usize; n * n];
@@ -134,7 +138,18 @@ pub(crate) fn statistics(rounds: &[Round], number_of_players: usize, draw_option
         byes(rounds, n, draw_option).iter().flatten().for_each(|&p| count[p] += 1);
         count
     };
+    let matches_in_last_sub_round = tables.filter(|tables| has_sub_rounds(tables)).map(|tables| {
+        let mut count = vec![0; n];
+        for m in planned_matches(rounds, tables, n, draw_option) {
+            let last = tables[m.round_number].iter().map(|t| t.occupied_number).max();
+            if m.sub_round == last {
+                m.side_a.iter().chain(&m.side_b).for_each(|&p| count[p] += 1);
+            }
+        }
+        (count.iter().copied().min().unwrap_or(0), count.iter().copied().max().unwrap_or(0))
+    });
     Statistics {
+        matches_in_last_sub_round,
         repeated_encounters: per_player.iter().sum::<usize>() / 2,
         unavoidable_repeated_encounters: meetings.saturating_sub(pairs),
         repeated_partners: partners.iter().map(|c| c.saturating_sub(1)).sum(),
@@ -186,7 +201,7 @@ mod tests {
             Round { round_number: 0, matches: vec![SingleMatch { a: 0, b: 1 }, SingleMatch { a: 2, b: 3 }, SingleMatch { a: 4, b: 5 }] },
             Round { round_number: 1, matches: vec![SingleMatch { a: 0, b: 1 }, SingleMatch { a: 2, b: 4 }, SingleMatch { a: 3, b: 5 }] },
         ];
-        let s = statistics(&rounds, 5, &DrawOption::AllInAction);
+        let s = statistics(&rounds, None, 5, &DrawOption::AllInAction);
         assert_eq!(s.repeated_encounters, 1);
         assert_eq!(s.unavoidable_repeated_encounters, 0);
         assert_eq!(s.repeated_partners, 0);
@@ -200,7 +215,7 @@ mod tests {
             Round { round_number: 0, matches: vec![DoubleMatch { double_a: (0, 1), double_b: (2, 3) }] },
             Round { round_number: 1, matches: vec![DoubleMatch { double_a: (0, 1), double_b: (2, 3) }] },
         ];
-        let s = statistics(&rounds, 4, &DrawOption::AllInAction);
+        let s = statistics(&rounds, None, 4, &DrawOption::AllInAction);
         assert_eq!(s.repeated_encounters, 6);
         // 12 meetings, but only 6 pairs
         assert_eq!(s.unavoidable_repeated_encounters, 6);

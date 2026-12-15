@@ -296,7 +296,9 @@ impl SocialTournament {
         if table_config.available_tables == 0 {
             return Err(Error::NoTables);
         }
-        self.tables = Some(distribute_tables(rounds, table_config.available_tables, table_config.distribution_option.clone()));
+        let (number_of_players, draw_option) = self.players_and_option();
+        let players = |m: &Match| plan::sides(number_of_players, m, &draw_option).map(|(a, b)| [a, b].concat());
+        self.tables = Some(distribute_tables(rounds, table_config.available_tables, table_config.distribution_option.clone(), players));
         self.pdf = None;
         Ok(())
     }
@@ -423,7 +425,8 @@ impl SocialTournament {
     }
 
     /// Quality of the drawn tournament: repeated encounters and partners, how they are spread
-    /// over the players, and byes. Make sure you have drawn before calling this method.
+    /// over the players, byes and, once the tables are distributed, how often everybody plays
+    /// in the last sub-round. Make sure you have drawn before calling this method.
     ///
     /// # Example
     /// ```
@@ -433,17 +436,22 @@ impl SocialTournament {
     ///     number_of_players: 24,
     ///     number_of_rounds: 7,
     ///     draw_option: None,
-    ///     table_config: TableConfig { available_tables: 6, distribution_option: None }
+    ///     table_config: TableConfig { available_tables: 4, distribution_option: None }
     /// });
     /// tournament.draw().unwrap();
     /// let statistics = tournament.statistics().unwrap();
     /// // nobody meets anybody twice
     /// assert_eq!(statistics.repeated_encounters, 0);
+    ///
+    /// // 6 matches on 4 tables: 2 of them in a second sub-round
+    /// tournament.distribute().unwrap();
+    /// let (fewest, most) = tournament.statistics().unwrap().matches_in_last_sub_round.unwrap();
+    /// assert!(most - fewest <= 4);
     /// ```
     pub fn statistics(&self) -> Result<Statistics> {
         let rounds = self.rounds.as_ref().ok_or(Error::NotDrawn)?;
         let (number_of_players, draw_option) = self.players_and_option();
-        Ok(plan::statistics(rounds, number_of_players, &draw_option))
+        Ok(plan::statistics(rounds, self.tables.as_deref(), number_of_players, &draw_option))
     }
 
     /// Gives the players names, by player id. The sheets and [player_name](Self::player_name)
@@ -468,7 +476,7 @@ impl SocialTournament {
     /// // already shuffled
     /// tournament.set_player_names(["Lena", "", "Jonas"]);
     /// assert_eq!(tournament.player_name(0, Language::EN), "Lena");
-    /// assert_eq!(tournament.player_name(1, Language::EN), "Ace of Clubs");
+    /// assert_eq!(tournament.player_name(1, Language::EN), "Spades Ace");
     /// tournament.draw().unwrap();
     /// tournament.distribute().unwrap();
     /// tournament.create_referee_sheets_pdf(Language::EN).unwrap();
