@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.10.1
+
+### Changed
+
+- The sub-rounds are now evened out over the whole tournament, not round by round. In rotational
+  schedules all matches of a round often have waited the same so far, then the order of the
+  matches decided and a fixed player always played first. A simulated annealing over all rounds
+  now spreads the late matches (24 players, 7 rounds, 4 tables: between 2 and 3 matches in the
+  last sub-round per player instead of 1 to 4; 100 players, 33 rounds, 15 tables: 13 to 14
+  instead of 12 to 15). The result stays deterministic.
+
 ## 0.10.0
 
 ### New
