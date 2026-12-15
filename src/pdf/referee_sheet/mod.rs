@@ -1,9 +1,10 @@
 use crate::double::DrawOption;
 use crate::pdf::language::LanguageKey::{REFEREE_SHEET, RESULT, ROUND, SET, TABLE};
 use crate::pdf::language::{get_language_value, Language};
-use crate::pdf::{get_player_card, has_sub_rounds, is_double_bye, is_dummy_double_player, round_label};
+use crate::pdf::{get_player_card, round_label};
+use crate::plan::{planned_matches, PlannedMatch};
 use crate::table::Table;
-use crate::{Match, Round};
+use crate::Round;
 use printpdf::{BuiltinFont, IndirectFontRef, Line, Mm, PdfDocument, PdfLayerReference, Point};
 
 const PAGE_WIDTH: f32 = 210.0;
@@ -17,66 +18,9 @@ const GAP_Y: f32 = 4.5;
 const SHEETS_PER_PAGE: usize = 6;
 const NUMBER_OF_SETS: usize = 5;
 
-/// One match to be played, with the players of both sides.
-#[derive(Debug, Clone, PartialEq)]
-struct Sheet {
-    round_number: usize,
-    sub_round: Option<usize>,
-    table_number: usize,
-    side_a: Vec<usize>,
-    side_b: Vec<usize>,
-}
-
-/// The players of both sides of a match, without placeholders. `None` if nobody plays.
-fn sides(number_of_players: usize, m: &Match, draw_option: &DrawOption) -> Option<(Vec<usize>, Vec<usize>)> {
-    match m {
-        Match::SingleMatch { a, b } => {
-            if *a < number_of_players && *b < number_of_players {
-                Some((vec![*a], vec![*b]))
-            } else {
-                None
-            }
-        }
-        Match::DoubleMatch { double_a, double_b } => {
-            if is_double_bye(number_of_players, m, draw_option) {
-                return None;
-            }
-            let real = |pair: &(usize, usize)| -> Vec<usize> {
-                [pair.0, pair.1].into_iter().filter(|p| !is_dummy_double_player(*p, number_of_players)).collect()
-            };
-            let (a, b) = (real(double_a), real(double_b));
-            match (a.len(), b.len()) {
-                (0, 2) => Some((vec![b[0]], vec![b[1]])),
-                (2, 0) => Some((vec![a[0]], vec![a[1]])),
-                (0, _) | (_, 0) => None,
-                _ => Some((a, b)),
-            }
-        }
-    }
-}
-
-fn collect_sheets(tournament: &[Round], tables: &[Vec<Table>], number_of_players: usize, draw_option: &DrawOption) -> Vec<Sheet> {
-    let sub_rounds = has_sub_rounds(tables);
-    let mut sheets: Vec<Sheet> = tournament.iter().flat_map(|r| {
-        r.matches.iter().enumerate().filter_map(move |(position, m)| {
-            let (side_a, side_b) = sides(number_of_players, m, draw_option)?;
-            let table = &tables[r.round_number][position];
-            Some(Sheet {
-                round_number: r.round_number,
-                sub_round: if sub_rounds { Some(table.occupied_number) } else { None },
-                table_number: table.table_number,
-                side_a,
-                side_b,
-            })
-        })
-    }).collect();
-    sheets.sort_by_key(|s| (s.round_number, s.sub_round, s.table_number));
-    sheets
-}
-
 /// Creates one referee sheet per match, six on an A4 page, ordered by round and table.
 pub(crate) fn create_referee_sheets(tournament: &[Round], tables: &[Vec<Table>], number_of_players: usize, draw_option: &DrawOption, language: Language) -> Vec<u8> {
-    let sheets = collect_sheets(tournament, tables, number_of_players, draw_option);
+    let sheets = planned_matches(tournament, tables, number_of_players, draw_option);
     let names: Vec<String> = (0..number_of_players).map(|p| get_player_card(number_of_players, p, language).name).collect();
 
     let title = get_language_value(language, REFEREE_SHEET);
@@ -141,7 +85,7 @@ fn score_boxes(layer: &PdfLayerReference, x: f32, top: f32, bold: &IndirectFontR
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_sheet(layer: &PdfLayerReference, sheet: &Sheet, names: &[String], texts: &Texts, x: f32, top: f32, regular: &IndirectFontRef, bold: &IndirectFontRef) {
+fn draw_sheet(layer: &PdfLayerReference, sheet: &PlannedMatch, names: &[String], texts: &Texts, x: f32, top: f32, regular: &IndirectFontRef, bold: &IndirectFontRef) {
     rectangle(layer, x, top, SHEET_WIDTH, SHEET_HEIGHT);
 
     // round and table
@@ -172,42 +116,4 @@ fn draw_sheet(layer: &PdfLayerReference, sheet: &Sheet, names: &[String], texts:
     score_boxes(layer, x, top - 72.5, bold);
 
     layer.use_text(texts.title.clone(), 7.0, Mm(x + 4.0), Mm(top - 87.0), regular);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{collect_sheets, sides, Sheet};
-    use crate::double::DrawOption;
-    use crate::table::Table;
-    use crate::Match::{DoubleMatch, SingleMatch};
-    use crate::Round;
-
-    #[test]
-    fn placeholders_are_left_out() {
-        // 6 players: ids 6 and 7 are placeholders
-        let all_in = DrawOption::AllInAction;
-        assert_eq!(sides(6, &DoubleMatch { double_a: (0, 1), double_b: (2, 3) }, &all_in), Some((vec![0, 1], vec![2, 3])));
-        // the two remaining players play a single match
-        assert_eq!(sides(6, &DoubleMatch { double_a: (4, 5), double_b: (6, 7) }, &all_in), Some((vec![4], vec![5])));
-        assert_eq!(sides(6, &DoubleMatch { double_a: (4, 6), double_b: (5, 7) }, &all_in), Some((vec![4], vec![5])));
-        assert_eq!(sides(6, &DoubleMatch { double_a: (4, 5), double_b: (6, 7) }, &DrawOption::ForceDoubleOnly), None);
-        // 7 players: a double with three players
-        assert_eq!(sides(7, &DoubleMatch { double_a: (4, 5), double_b: (6, 7) }, &all_in), Some((vec![4, 5], vec![6])));
-        assert_eq!(sides(7, &DoubleMatch { double_a: (4, 5), double_b: (6, 7) }, &DrawOption::ValidCompositionsOnly), None);
-        // singles: a match against the placeholder is a bye
-        assert_eq!(sides(5, &SingleMatch { a: 1, b: 5 }, &all_in), None);
-    }
-
-    #[test]
-    fn sheets_are_ordered_by_round_and_table() {
-        let rounds = vec![Round { round_number: 0, matches: vec![SingleMatch { a: 0, b: 1 }, SingleMatch { a: 2, b: 3 }, SingleMatch { a: 4, b: 5 }] }];
-        let tables = vec![vec![
-            Table { table_number: 0, occupied_number: 0 },
-            Table { table_number: 1, occupied_number: 0 },
-            Table { table_number: 0, occupied_number: 1 },
-        ]];
-        let sheets = collect_sheets(&rounds, &tables, 6, &DrawOption::AllInAction);
-        assert_eq!(sheets.len(), 3);
-        assert_eq!(sheets[2], Sheet { round_number: 0, sub_round: Some(1), table_number: 0, side_a: vec![4], side_b: vec![5] });
-    }
 }
