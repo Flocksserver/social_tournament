@@ -1,7 +1,8 @@
 use crate::double::DrawOption;
 use crate::pdf::language::LanguageKey::{REFEREE_SHEET, RESULT, ROUND, SET, TABLE};
 use crate::pdf::language::{get_language_value, Language};
-use crate::pdf::{get_player_card, round_label};
+use crate::pdf::text::fit;
+use crate::pdf::{display_name, get_player_card, round_label};
 use crate::plan::{planned_matches, PlannedMatch};
 use crate::table::Table;
 use crate::Round;
@@ -19,9 +20,9 @@ const SHEETS_PER_PAGE: usize = 6;
 const NUMBER_OF_SETS: usize = 5;
 
 /// Creates one referee sheet per match, six on an A4 page, ordered by round and table.
-pub(crate) fn create_referee_sheets(tournament: &[Round], tables: &[Vec<Table>], number_of_players: usize, draw_option: &DrawOption, language: Language) -> Vec<u8> {
+pub(crate) fn create_referee_sheets(tournament: &[Round], tables: &[Vec<Table>], number_of_players: usize, draw_option: &DrawOption, names: &[Option<String>], language: Language) -> Vec<u8> {
     let sheets = planned_matches(tournament, tables, number_of_players, draw_option);
-    let names: Vec<String> = (0..number_of_players).map(|p| get_player_card(number_of_players, p, language).name).collect();
+    let names: Vec<String> = (0..number_of_players).map(|p| display_name(&get_player_card(number_of_players, p, language), names, p)).collect();
 
     let title = get_language_value(language, REFEREE_SHEET);
     let (doc, first_page, first_layer) = PdfDocument::new(&title, Mm(PAGE_WIDTH), Mm(PAGE_HEIGHT), "Layer 1");
@@ -95,9 +96,10 @@ fn draw_sheet(layer: &PdfLayerReference, sheet: &PlannedMatch, names: &[String],
 
     // players
     let rows: &[f32] = if sheet.side_a.len() == 1 && sheet.side_b.len() == 1 { &[21.0] } else { &[18.0, 24.0] };
-    for (side, column) in [(&sheet.side_a, 4.0), (&sheet.side_b, 56.0)] {
+    for (side, column, width) in [(&sheet.side_a, 4.0, 40.0), (&sheet.side_b, 56.0, SHEET_WIDTH - 58.0)] {
         for (player, row) in side.iter().zip(rows) {
-            layer.use_text(names[*player].clone(), 11.0, Mm(x + column), Mm(top - row), regular);
+            let (name, size) = fit(&names[*player], 11.0, 7.0, width, false);
+            layer.use_text(name, size, Mm(x + column), Mm(top - row), regular);
         }
     }
     layer.use_text("vs.", 12.0, Mm(x + 45.0), Mm(top - 21.0), bold);

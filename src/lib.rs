@@ -97,6 +97,8 @@ pub struct SocialTournament {
     pub rounds: Option<Vec<Round>>,
     pub tables: Option<Vec<Vec<Table>>>,
     pub pdf: Option<Vec<u8>>,
+    /// Given names by player id, `None` keeps the playing card.
+    player_names: Vec<Option<String>>,
 }
 
 impl SocialTournament {
@@ -104,7 +106,7 @@ impl SocialTournament {
     /// This method is used to get a new instance of [SocialTournament]. You have to provide a
     /// [TournamentConfig].
     pub fn new(config: TournamentConfig) -> SocialTournament {
-        SocialTournament { config, rounds: None, tables: None, pdf: None }
+        SocialTournament { config, rounds: None, tables: None, pdf: None, player_names: Vec::new() }
     }
 
     /// Interface to "create" a tournament.
@@ -330,11 +332,11 @@ impl SocialTournament {
         let tables = self.tables.as_ref().ok_or(Error::NotDistributed)?;
         self.pdf = Some(match &self.config {
             TournamentConfig::Single { number_of_players, table_config, .. } => {
-                create_route_cards_for_single(rounds, tables, *number_of_players, table_config.available_tables, language)
+                create_route_cards_for_single(rounds, tables, *number_of_players, table_config.available_tables, &self.player_names, language)
             }
             TournamentConfig::Double { number_of_players, draw_option, table_config, .. } => {
                 let draw_option = draw_option.clone().unwrap_or(DrawOption::AllInAction);
-                create_route_cards_for_double(rounds, tables, *number_of_players, draw_option, table_config.available_tables, language)
+                create_route_cards_for_double(rounds, tables, *number_of_players, draw_option, table_config.available_tables, &self.player_names, language)
             }
         });
         Ok(())
@@ -373,7 +375,7 @@ impl SocialTournament {
                 (*number_of_players, draw_option.clone().unwrap_or(DrawOption::AllInAction))
             }
         };
-        self.pdf = Some(create_referee_sheets(rounds, tables, number_of_players, &draw_option, language));
+        self.pdf = Some(create_referee_sheets(rounds, tables, number_of_players, &draw_option, &self.player_names, language));
         Ok(())
     }
 
@@ -444,10 +446,55 @@ impl SocialTournament {
         Ok(plan::statistics(rounds, number_of_players, &draw_option))
     }
 
-    /// The name of a player, the playing card of the route cards (for example "Kreuz Ass").
+    /// Gives the players names, by player id. The sheets and [player_name](Self::player_name)
+    /// use them instead of the playing cards; the route cards still show the playing card and
+    /// print the name below it. Players without a name (missing or blank) keep their playing
+    /// card, names beyond the number of players are ignored.
+    ///
+    /// The playing cards are a draw: they are shuffled and dealt to the players. A list of names
+    /// is usually ordered (by club, by strength, alphabetically), so shuffle it before, otherwise
+    /// the order decides who plays with whom.
+    ///
+    /// # Example
+    /// ```
+    /// use social_tournament::{SocialTournament, TournamentConfig, TableConfig};
+    /// use social_tournament::pdf::language::Language;
+    ///
+    /// let mut tournament = SocialTournament::new(TournamentConfig::Single {
+    ///     number_of_players: 4,
+    ///     number_of_rounds: 3,
+    ///     table_config: TableConfig { available_tables: 2, distribution_option: None }
+    /// });
+    /// // already shuffled
+    /// tournament.set_player_names(["Lena", "", "Jonas"]);
+    /// assert_eq!(tournament.player_name(0, Language::EN), "Lena");
+    /// assert_eq!(tournament.player_name(1, Language::EN), "Ace of Clubs");
+    /// tournament.draw().unwrap();
+    /// tournament.distribute().unwrap();
+    /// tournament.create_referee_sheets_pdf(Language::EN).unwrap();
+    /// ```
+    pub fn set_player_names<I, S>(&mut self, names: I)
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let (number_of_players, _) = self.players_and_option();
+        self.player_names = names
+            .into_iter()
+            .take(number_of_players)
+            .map(|name| {
+                let name: String = name.into();
+                let name = name.trim();
+                (!name.is_empty()).then(|| name.to_string())
+            })
+            .collect();
+    }
+
+    /// The name of a player: the given name (see [set_player_names](Self::set_player_names)) or
+    /// the playing card of the route cards (for example "Kreuz Ass").
     pub fn player_name(&self, player: usize, language: Language) -> String {
         let (number_of_players, _) = self.players_and_option();
-        pdf::get_player_card(number_of_players, player, language).name
+        pdf::display_name(&pdf::get_player_card(number_of_players, player, language), &self.player_names, player)
     }
 }
 
