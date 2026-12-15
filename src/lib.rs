@@ -174,17 +174,17 @@ impl SocialTournament {
     /// DoubleMatch { double_a: (22, 17), double_b: (6, 11) }
     /// DoubleMatch { double_a: (23, 3), double_b: (13, 18) }
     /// DoubleMatch { double_a: (21, 10), double_b: (20, 4) }
-    /// DoubleMatch { double_a: (19, 2), double_b: (8, 0) }
-    /// DoubleMatch { double_a: (5, 9), double_b: (15, 7) }
-    /// DoubleMatch { double_a: (12, 16), double_b: (1, 14) }
+    /// DoubleMatch { double_a: (2, 19), double_b: (15, 14) }
+    /// DoubleMatch { double_a: (9, 5), double_b: (1, 0) }
+    /// DoubleMatch { double_a: (16, 12), double_b: (8, 7) }
     /// --------------
     /// Round number: 1
     /// DoubleMatch { double_a: (22, 18), double_b: (0, 12) }
     /// DoubleMatch { double_a: (23, 4), double_b: (7, 19) }
     /// DoubleMatch { double_a: (21, 11), double_b: (14, 5) }
-    /// DoubleMatch { double_a: (20, 3), double_b: (9, 1) }
-    /// DoubleMatch { double_a: (6, 10), double_b: (16, 8) }
-    /// DoubleMatch { double_a: (13, 17), double_b: (2, 15) }
+    /// DoubleMatch { double_a: (3, 20), double_b: (16, 15) }
+    /// DoubleMatch { double_a: (10, 6), double_b: (2, 1) }
+    /// DoubleMatch { double_a: (17, 13), double_b: (9, 8) }
     /// --------------
     /// ...
     /// */
