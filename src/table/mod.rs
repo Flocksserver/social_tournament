@@ -46,25 +46,144 @@ pub(crate) fn distribute_tables(
     players: impl Fn(&Match) -> Option<Vec<usize>>,
 ) -> Vec<Vec<Table>> {
     let option = distribution_option.unwrap_or(DistributionOption::FillUp);
-    // sum of the sub-rounds a player has played in so far
+    let played: Vec<Vec<(usize, Vec<usize>)>> = tournament.iter().map(|round| {
+        round.matches.iter().enumerate().filter_map(|(i, m)| players(m).map(|p| (i, p))).collect()
+    }).collect();
+    // sum of the sub-rounds a player plays in
     let mut waited: HashMap<usize, i64> = HashMap::new();
-    tournament.iter().map(|round| {
-        let played: Vec<(usize, Vec<usize>)> = round.matches.iter().enumerate()
-            .filter_map(|(i, m)| players(m).map(|p| (i, p)))
-            .collect();
-        let capacities = sub_round_capacities(played.len(), available_tables, &option);
-        let sub_rounds = assign_sub_rounds(&played, &capacities, &waited);
-        let mut tables = vec![Table { table_number: 0, occupied_number: 0 }; round.matches.len()];
-        let mut next_table = vec![0; capacities.len()];
-        for ((position, match_players), &sub_round) in played.iter().zip(&sub_rounds) {
-            tables[*position] = Table { table_number: next_table[sub_round], occupied_number: sub_round };
-            next_table[sub_round] += 1;
+    let mut sub_rounds: Vec<Vec<usize>> = played.iter().map(|round| {
+        let capacities = sub_round_capacities(round.len(), available_tables, &option);
+        let sub_rounds = assign_sub_rounds(round, &capacities, &waited);
+        for ((_, match_players), &sub_round) in round.iter().zip(&sub_rounds) {
             for p in match_players {
                 *waited.entry(*p).or_default() += sub_round as i64;
             }
         }
+        sub_rounds
+    }).collect();
+    even_out(&played, &mut sub_rounds, &mut waited);
+
+    tournament.iter().zip(played.iter().zip(&sub_rounds)).map(|(round, (played, sub_rounds))| {
+        let mut tables = vec![Table { table_number: 0, occupied_number: 0 }; round.matches.len()];
+        let mut next_table = vec![0; sub_rounds.iter().max().map_or(0, |k| k + 1)];
+        for ((position, _), &sub_round) in played.iter().zip(sub_rounds) {
+            tables[*position] = Table { table_number: next_table[sub_round], occupied_number: sub_round };
+            next_table[sub_round] += 1;
+        }
         tables
     }).collect()
+}
+
+/// Swaps the sub-rounds of two matches of the same round, in any round, so that the waiting of
+/// all players gets even. The rounds are assigned one after the other first, which can not
+/// foresee the later rounds, and in rotational schedules all matches of a round often have
+/// waited the same, so a simulated annealing on the sum of squares runs over all rounds, then
+/// the swaps that still help are made.
+fn even_out(played: &[Vec<(usize, Vec<usize>)>], sub_rounds: &mut [Vec<usize>], waited: &mut HashMap<usize, i64>) {
+    let size = played.iter().flatten().flat_map(|(_, p)| p.iter().copied()).max().map_or(0, |p| p + 1);
+    let mut w = vec![0i64; size];
+    for (p, v) in waited.iter() {
+        w[*p] = *v;
+    }
+    // rounds where swapping changes anything
+    let candidates: Vec<usize> = (0..played.len()).filter(|&r| sub_rounds[r].iter().any(|&k| k != sub_rounds[r][0])).collect();
+    if candidates.is_empty() {
+        return;
+    }
+    let delta = |w: &[i64], players: &[usize], d: i64, power: fn(i64) -> i64| -> i64 {
+        players.iter().map(|&p| power(w[p] + d) - power(w[p])).sum()
+    };
+    let square: fn(i64) -> i64 = |x| x * x;
+    let swap = |w: &mut [i64], sub_rounds: &mut [Vec<usize>], r: usize, a: usize, b: usize, d: i64| {
+        played[r][a].1.iter().for_each(|&p| w[p] += d);
+        played[r][b].1.iter().for_each(|&p| w[p] -= d);
+        sub_rounds[r].swap(a, b);
+    };
+
+    let mut rng = Xorshift(0x9E37_79B9_7F4A_7C15);
+    let mut cost: i64 = w.iter().map(|&x| square(x)).sum();
+    // the most even: smallest sum of squares, then smallest difference between the players who
+    // wait least and most, then fewest players who wait much
+    let key = |w: &[i64], cost: i64| -> (i64, i64, i64) {
+        let spread = w.iter().max().unwrap_or(&0) - w.iter().min().unwrap_or(&0);
+        (cost, spread, w.iter().map(|&x| unevenness(x)).sum())
+    };
+    let mut best = (key(&w, cost), sub_rounds.to_vec());
+    let iterations = (played.iter().map(|r| r.len()).sum::<usize>() * 2_000).min(400_000);
+    for i in 0..iterations {
+        let temperature = 2.0 * (1.0 - i as f64 / iterations as f64) + 0.01;
+        let r = candidates[rng.below(candidates.len())];
+        let (a, b) = (rng.below(played[r].len()), rng.below(played[r].len()));
+        let d = sub_rounds[r][b] as i64 - sub_rounds[r][a] as i64;
+        if d == 0 {
+            continue;
+        }
+        let change = delta(&w, &played[r][a].1, d, square) + delta(&w, &played[r][b].1, -d, square);
+        if change <= 0 || rng.unit() < (-(change as f64) / temperature).exp() {
+            swap(&mut w, sub_rounds, r, a, b, d);
+            cost += change;
+            if cost <= best.0 .0 {
+                let current = key(&w, cost);
+                if current < best.0 {
+                    best = (current, sub_rounds.to_vec());
+                }
+            }
+        }
+    }
+    sub_rounds.clone_from_slice(&best.1);
+    w.iter_mut().for_each(|x| *x = 0);
+    for (round, ks) in played.iter().zip(sub_rounds.iter()) {
+        for ((_, players), &k) in round.iter().zip(ks) {
+            players.iter().for_each(|&p| w[p] += k as i64);
+        }
+    }
+
+    // the swaps that still help the players who wait most
+    let mut improved = true;
+    while improved {
+        improved = false;
+        for &r in &candidates {
+            for a in 0..played[r].len() {
+                for b in (a + 1)..played[r].len() {
+                    let d = sub_rounds[r][b] as i64 - sub_rounds[r][a] as i64;
+                    if d != 0 && delta(&w, &played[r][a].1, d, unevenness) + delta(&w, &played[r][b].1, -d, unevenness) < 0 {
+                        swap(&mut w, sub_rounds, r, a, b, d);
+                        improved = true;
+                    }
+                }
+            }
+        }
+    }
+    for (p, v) in waited.iter_mut() {
+        *v = w[*p];
+    }
+}
+
+/// Small xorshift generator for the annealing, the distribution stays deterministic.
+struct Xorshift(u64);
+
+impl Xorshift {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+
+    fn unit(&mut self) -> f64 {
+        (self.next() >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
+/// Penalty for a player who has waited `w` (the sum of his sub-rounds). The fourth power
+/// prefers moving the players who wait most, also when all matches of a round have waited
+/// the same in sum (which happens in rotational schedules).
+fn unevenness(w: i64) -> i64 {
+    w * w * w * w
 }
 
 /// Number of matches in each sub-round.
@@ -94,8 +213,7 @@ fn assign_sub_rounds(played: &[(usize, Vec<usize>)], capacities: &[usize], waite
     // change of the sum of squares if the players of match m play in sub-round k instead
     let cost = |m: usize, k: usize| -> i64 {
         played[m].1.iter().map(|p| {
-            let w = waited_of(p) + k as i64;
-            w * w
+            unevenness(waited_of(p) + k as i64)
         }).sum()
     };
     let mut improved = true;
@@ -125,6 +243,12 @@ mod tests {
             SingleMatch { a, b } => vec![*a, *b],
             DoubleMatch { double_a, double_b } => vec![double_a.0, double_a.1, double_b.0, double_b.1],
         })
+    }
+
+    fn sorted_by_sub_round(round: &[crate::table::Table]) -> Vec<crate::table::Table> {
+        let mut round = round.to_vec();
+        round.sort_by_key(|t| t.occupied_number);
+        round
     }
 
     /// Every round has the same number of matches in each sub-round, and the tables of a
@@ -228,9 +352,9 @@ mod tests {
         let tables = distribute_tables(&data, 3, None, all_players);
         assert_eq!(tables.len(), data.len());
         assert_eq!(tables.first().unwrap().len(), data.first().unwrap().matches.len());
-        // the first round in the order of the matches, the others by waiting
+        // the sub-rounds of the first round, sorted: which match plays when depends on the waiting
         assert_valid_sub_rounds(&tables);
-        tables[..1].iter().for_each(|t_round| {
+        [sorted_by_sub_round(&tables[0])].iter().for_each(|t_round| {
             for t in t_round.iter().enumerate() {
                 match t.0 {
                     0 => assert_eq!(t.1.occupied_number, 0),
@@ -254,9 +378,9 @@ mod tests {
         let tables = distribute_tables(&data, 4, Some(DistributionOption::FillUp), all_players);
         assert_eq!(tables.len(), data.len());
         assert_eq!(tables.first().unwrap().len(), data.first().unwrap().matches.len());
-        // the first round in the order of the matches, the others by waiting
+        // the sub-rounds of the first round, sorted: which match plays when depends on the waiting
         assert_valid_sub_rounds(&tables);
-        tables[..1].iter().for_each(|t_round| {
+        [sorted_by_sub_round(&tables[0])].iter().for_each(|t_round| {
             for t in t_round.iter().enumerate() {
                 match t.0 {
                     0 => assert_eq!(t.1.occupied_number, 0),
@@ -280,9 +404,9 @@ mod tests {
         let tables = distribute_tables(&data, 4, Some(DistributionOption::Evenly), all_players);
         assert_eq!(tables.len(), data.len());
         assert_eq!(tables.first().unwrap().len(), data.first().unwrap().matches.len());
-        // the first round in the order of the matches, the others by waiting
+        // the sub-rounds of the first round, sorted: which match plays when depends on the waiting
         assert_valid_sub_rounds(&tables);
-        tables[..1].iter().for_each(|t_round| {
+        [sorted_by_sub_round(&tables[0])].iter().for_each(|t_round| {
             for t in t_round.iter().enumerate() {
                 match t.0 {
                     0 => assert_eq!(t.1.occupied_number, 0),
@@ -306,9 +430,9 @@ mod tests {
         let tables = distribute_tables(&data, 6, Some(DistributionOption::Evenly), all_players);
         assert_eq!(tables.len(), data.len());
         assert_eq!(tables.first().unwrap().len(), data.first().unwrap().matches.len());
-        // the first round in the order of the matches, the others by waiting
+        // the sub-rounds of the first round, sorted: which match plays when depends on the waiting
         assert_valid_sub_rounds(&tables);
-        tables[..1].iter().for_each(|t_round| {
+        [sorted_by_sub_round(&tables[0])].iter().for_each(|t_round| {
             for t in t_round.iter().enumerate() {
                 match t.0 {
                     0 => assert_eq!(t.1.occupied_number, 0),
@@ -344,9 +468,9 @@ mod tests {
         let tables = distribute_tables(&data, 3, None, all_players);
         assert_eq!(tables.len(), data.len());
         assert_eq!(tables.first().unwrap().len(), data.first().unwrap().matches.len());
-        // the first round in the order of the matches, the others by waiting
+        // the sub-rounds of the first round, sorted: which match plays when depends on the waiting
         assert_valid_sub_rounds(&tables);
-        tables[..1].iter().for_each(|t_round| {
+        [sorted_by_sub_round(&tables[0])].iter().for_each(|t_round| {
             for t in t_round.iter().enumerate() {
                 match t.0 {
                     0 => assert_eq!(t.1.occupied_number, 0),
@@ -370,9 +494,9 @@ mod tests {
         let tables = distribute_tables(&data, 4, Some(DistributionOption::FillUp), all_players);
         assert_eq!(tables.len(), data.len());
         assert_eq!(tables.first().unwrap().len(), data.first().unwrap().matches.len());
-        // the first round in the order of the matches, the others by waiting
+        // the sub-rounds of the first round, sorted: which match plays when depends on the waiting
         assert_valid_sub_rounds(&tables);
-        tables[..1].iter().for_each(|t_round| {
+        [sorted_by_sub_round(&tables[0])].iter().for_each(|t_round| {
             for t in t_round.iter().enumerate() {
                 match t.0 {
                     0 => assert_eq!(t.1.occupied_number, 0),
@@ -396,9 +520,9 @@ mod tests {
         let tables = distribute_tables(&data, 4, Some(DistributionOption::Evenly), all_players);
         assert_eq!(tables.len(), data.len());
         assert_eq!(tables.first().unwrap().len(), data.first().unwrap().matches.len());
-        // the first round in the order of the matches, the others by waiting
+        // the sub-rounds of the first round, sorted: which match plays when depends on the waiting
         assert_valid_sub_rounds(&tables);
-        tables[..1].iter().for_each(|t_round| {
+        [sorted_by_sub_round(&tables[0])].iter().for_each(|t_round| {
             for t in t_round.iter().enumerate() {
                 match t.0 {
                     0 => assert_eq!(t.1.occupied_number, 0),
@@ -422,9 +546,9 @@ mod tests {
         let tables = distribute_tables(&data, 6, Some(DistributionOption::Evenly), all_players);
         assert_eq!(tables.len(), data.len());
         assert_eq!(tables.first().unwrap().len(), data.first().unwrap().matches.len());
-        // the first round in the order of the matches, the others by waiting
+        // the sub-rounds of the first round, sorted: which match plays when depends on the waiting
         assert_valid_sub_rounds(&tables);
-        tables[..1].iter().for_each(|t_round| {
+        [sorted_by_sub_round(&tables[0])].iter().for_each(|t_round| {
             for t in t_round.iter().enumerate() {
                 match t.0 {
                     0 => assert_eq!(t.1.occupied_number, 0),
