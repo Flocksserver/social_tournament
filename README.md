@@ -219,6 +219,27 @@ let pdf: Vec<u8> = tournament.pdf.unwrap();
 Samples (20 players, 12 rounds, 10 tables, German): [route cards](https://github.com/Flocksserver/social_tournament/blob/master/sample.pdf),
 [referee sheets](https://github.com/Flocksserver/social_tournament/blob/master/sample_referee_sheets.pdf).
 
+### Schedule and quality
+To show the schedule before creating PDFs, `matches()` gives the matches as they are played (round, sub-round,
+table and players, without placeholders), `byes()` the players without a match in every round and `player_name()`
+the playing card name of a player. `statistics()` tells how good the draw is:
+```rust
+use social_tournament::{SocialTournament, TournamentConfig, TableConfig};
+
+let mut tournament = SocialTournament::new(TournamentConfig::Double {
+    number_of_players: 40,
+    number_of_rounds: 14,
+    draw_option: None,
+    table_config: TableConfig { available_tables: 10, distribution_option: None }
+});
+tournament.draw().unwrap();
+let statistics = tournament.statistics().unwrap();
+// every player meets 42 times but there are only 39 others: repetitions can not be avoided
+assert!(statistics.unavoidable_repeated_encounters > 0);
+assert!(statistics.repeated_encounters >= statistics.unavoidable_repeated_encounters);
+assert_eq!(statistics.repeated_partners, 0);
+```
+
 ## Runnable example
 [examples/pdf.rs](examples/pdf.rs) draws a tournament and writes both PDFs, it creates the samples above:
 ```sh
