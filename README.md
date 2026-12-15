@@ -110,6 +110,9 @@ With the construction, schedules without any repetition reach the theoretical ma
 `(players - 1) / 3` rounds for example for 24, 28, 36, 40, 48, 52 and 60 players (24 players:
 7 rounds, 28: 9, 40: 13). Local search alone and the published metaheuristics for the social golfer
 problem stop several rounds earlier (28 players: 7 rounds, 40 players: 10).
+For 32 players (and 31, the missing player becomes the dummy) the library uses the known
+10-round solution of the original social golfer problem by Aguado (2004), which the construction
+does not find.
 With more rounds than that, the construction builds whist tournaments: partners never repeat.
 
 As a result
