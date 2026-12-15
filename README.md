@@ -73,17 +73,17 @@ Round number: 0
 DoubleMatch { double_a: (22, 17), double_b: (6, 11) }
 DoubleMatch { double_a: (23, 3), double_b: (13, 18) }
 DoubleMatch { double_a: (21, 10), double_b: (20, 4) }
-DoubleMatch { double_a: (19, 2), double_b: (8, 0) }
-DoubleMatch { double_a: (5, 9), double_b: (15, 7) }
-DoubleMatch { double_a: (12, 16), double_b: (1, 14) }
+DoubleMatch { double_a: (2, 19), double_b: (15, 14) }
+DoubleMatch { double_a: (9, 5), double_b: (1, 0) }
+DoubleMatch { double_a: (16, 12), double_b: (8, 7) }
 --------------
 Round number: 1
 DoubleMatch { double_a: (22, 18), double_b: (0, 12) }
 DoubleMatch { double_a: (23, 4), double_b: (7, 19) }
 DoubleMatch { double_a: (21, 11), double_b: (14, 5) }
-DoubleMatch { double_a: (20, 3), double_b: (9, 1) }
-DoubleMatch { double_a: (6, 10), double_b: (16, 8) }
-DoubleMatch { double_a: (13, 17), double_b: (2, 15) }
+DoubleMatch { double_a: (3, 20), double_b: (16, 15) }
+DoubleMatch { double_a: (10, 6), double_b: (2, 1) }
+DoubleMatch { double_a: (17, 13), double_b: (9, 8) }
 --------------
 ...
 */
@@ -102,14 +102,19 @@ The library combines two methods and keeps the better result:
    two ways: only the requested rounds count (so a difference may be reused when the shifts are far
    enough apart), and partners, all encounters and special roles have separate limits. A symmetric
    variant rotates the three levels as well, which finds the hard cases within milliseconds.
+   For 16 to 100 players the base rounds with the most perfect rounds that an offline search found
+   (hours of computing time, more structures) are part of the library, so these schedules are
+   available instantly.
 2. **Local search.** Simulated annealing on the whole schedule (swapping two players of the same
    round), then rounds are rebuilt with an exact backtracking search, then the partners inside each
    group are chosen.
 
 With the construction, schedules without any repetition reach the theoretical maximum of
-`(players - 1) / 3` rounds for example for 24, 28, 36, 40, 48, 52 and 60 players (24 players:
-7 rounds, 28: 9, 40: 13). Local search alone and the published metaheuristics for the social golfer
-problem stop several rounds earlier (28 players: 7 rounds, 40 players: 10).
+`(players - 1) / 3` rounds for 54 of the 148 combinations of 16 to 100 players and special groups,
+for example for 24, 28, 36, 40, 48, 52, 60, 64, 72, 76, 84, 88, 96 and 100 players (24 players:
+7 rounds, 40: 13, 100: 33), and stay at most a few rounds below it otherwise. Local search alone
+and the published metaheuristics for the social golfer problem stop several rounds earlier
+(28 players: 7 rounds, 40 players: 10).
 For 32 players (and 31, the missing player becomes the dummy) the library uses the known
 10-round solution of the original social golfer problem by Aguado (2004), which the construction
 does not find.
@@ -118,11 +123,14 @@ With more rounds than that, the construction builds whist tournaments: partners 
 As a result
 
 * players meet each other (as partner or opponent) as rarely as possible,
+* if repeated encounters can not be avoided, they are spread evenly over the players: nobody gets
+  many more of them than the others,
 * partners repeat as rarely as possible, before all other encounters,
 * byes, single matches and doubles with only 3 players are spread evenly over all players,
 * the result is deterministic, the same input always gives the same schedule.
 
-Close to the maximum number of rounds drawing can take up to about three seconds.
+Schedules from the precomputed base rounds take milliseconds. Otherwise, close to the maximum
+number of rounds, drawing can take up to about three seconds.
 
 #### Double Options
 For a number of players that is not divisible by 4 you can choose between three `DrawOption`.

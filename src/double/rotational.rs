@@ -26,6 +26,7 @@
 //! the three levels, which cuts the search space by a factor of three and finds the hard cases
 //! (40 players with 13 rounds and similar) within milliseconds.
 
+use super::base_rounds::{BaseRound, BASE_ROUNDS};
 use super::solver::{GroupKind, Rng};
 
 /// Upper bound on search steps over all structures, keeps the construction fast in wasm.
@@ -572,6 +573,20 @@ fn structures(slot_count: usize, dummies: usize, full_groups: usize, rounds: usi
     result
 }
 
+/// Identifies the special groups of a layout: 0 none, 1 three-player double, 2 single match,
+/// 3 single match and three-player double, 10 + n a bye group with n real players.
+pub(crate) fn layout_code(layout: &[GroupKind]) -> u8 {
+    let special: Vec<GroupKind> = layout.iter().copied().filter(|k| *k != GroupKind::Full).collect();
+    match special.as_slice() {
+        [] => 0,
+        [GroupKind::ThreeDouble] => 1,
+        [GroupKind::Single] => 2,
+        [GroupKind::Single, GroupKind::ThreeDouble] => 3,
+        [GroupKind::Bye { real_players }] => 10 + *real_players as u8,
+        _ => u8::MAX,
+    }
+}
+
 /// Smallest possible limits for the given number of rounds.
 fn caps(number_of_players: usize, rounds: usize, layout: &[GroupKind]) -> Caps {
     let others = number_of_players.saturating_sub(1).max(1);
@@ -592,6 +607,22 @@ fn caps(number_of_players: usize, rounds: usize, layout: &[GroupKind]) -> Caps {
     }
 }
 
+/// The precomputed base round for this number of players and layout, if any.
+fn table_entry(number_of_players: usize, layout: &[GroupKind]) -> Option<&'static BaseRound> {
+    let code = layout_code(layout);
+    BASE_ROUNDS.iter().find(|e| e.players as usize == number_of_players && e.layout == code)
+}
+
+/// Slots of all rounds from the precomputed base round, if it covers the requested rounds.
+pub(crate) fn from_table(number_of_players: usize, rounds: usize, layout: &[GroupKind]) -> Option<Vec<Vec<usize>>> {
+    let entry = table_entry(number_of_players, layout)?;
+    if rounds == 0 || rounds > entry.rounds as usize || entry.slots.len() != layout.len() * 4 {
+        return None;
+    }
+    let st = Structure { q: entry.q as usize, levels: entry.levels as usize, fixed: entry.fixed as usize, symmetric: false };
+    Some((0..rounds).map(|g| entry.slots.iter().map(|&p| st.rotate(p as usize, g)).collect()).collect())
+}
+
 /// Tries to construct the slots of all rounds (`slots[round][group * 4 + position]`, partners
 /// in positions 0/1 and 2/3) for the given layout. Returns `None` if no base round was found
 /// within the node budget. When a perfect schedule is impossible, several base rounds are
@@ -606,6 +637,11 @@ pub(crate) fn construct(number_of_players: usize, rounds: usize, layout: &[Group
     let full_groups = layout.iter().filter(|k| **k == GroupKind::Full).count();
     let mut attempts: Vec<(Caps, Vec<Structure>)> = Vec::new();
     if tight.encounters == 1 {
+        // The offline search with a much larger budget found no perfect base round for this
+        // many rounds, the search here would not either.
+        if table_entry(number_of_players, layout).is_some_and(|e| (e.rounds as usize) < rounds) {
+            return None;
+        }
         attempts.push((tight, structures(slot_count, dummies, full_groups, rounds)));
     } else {
         // More rounds than a perfect schedule allows. Partners still never repeat, which is
@@ -670,5 +706,148 @@ mod tests {
             }
             println!("{}", line);
         }
+    }
+}
+
+/// Offline precomputation of base rounds, see `base_rounds.rs`. Run with
+/// `PRECOMPUTE="16 100" BUDGET=40000000 cargo test --release precompute -- --ignored --nocapture`.
+#[cfg(test)]
+mod precompute {
+    use super::*;
+    use crate::double::solver::group_layout;
+    use crate::double::DrawOption;
+    use std::sync::{Arc, Mutex};
+
+    /// Every structure that fits, the promising ones first.
+    fn all_structures(slot_count: usize, dummies: usize, full_groups: usize, rounds: usize) -> Vec<Structure> {
+        let mut result = structures(slot_count, dummies, full_groups, rounds);
+        for levels in [3, 2, 4, 1, 5, 6] {
+            for fixed in dummies.max(1)..=dummies + full_groups {
+                if slot_count > fixed && (slot_count - fixed).is_multiple_of(levels) {
+                    let st = Structure { q: (slot_count - fixed) / levels, levels, fixed, symmetric: false };
+                    let fits = st.q >= rounds && st.fixed - dummies <= full_groups;
+                    if fits && !result.contains(&st) {
+                        result.push(st);
+                    }
+                }
+            }
+        }
+        result
+    }
+
+    /// Searches a perfect base round for `rounds` rounds, trying every structure with
+    /// growing budgets.
+    fn find(number_of_players: usize, rounds: usize, layout: &[GroupKind], budget: usize) -> Option<(Structure, Vec<usize>)> {
+        let slot_count = layout.len() * 4;
+        let dummies = slot_count - number_of_players;
+        let full_groups = layout.iter().filter(|k| **k == GroupKind::Full).count();
+        let caps = caps(number_of_players, rounds, layout);
+        if caps.encounters != 1 {
+            return None;
+        }
+        let primary = structures(slot_count, dummies, full_groups, rounds).len();
+        let candidates = all_structures(slot_count, dummies, full_groups, rounds);
+        let task = Task { number_of_players, rounds, layout, caps };
+        for pass in 0..3 {
+            for (i, &st) in candidates.iter().enumerate() {
+                let mut rng = Rng(0x9E37_79B9_7F4A_7C15 ^ ((pass * 1000 + i) as u64 + 1).wrapping_mul(0xD1B5_4A32_D192_ED03));
+                let mut found = None;
+                // the symmetric search is the most successful one, the extra structures rarely help
+                let weight = if st.symmetric { 4.0 } else if i < primary { 1.0 } else { 0.25 };
+                let share = (budget as f64 * weight) as usize * (1 << pass);
+                search_structure(st, &task, share, &mut rng, &mut |base| {
+                    found = Some(base.to_vec());
+                    true
+                });
+                if let Some(base) = found {
+                    return Some((st, base));
+                }
+            }
+        }
+        None
+    }
+
+    #[test]
+    #[ignore]
+    fn precompute() {
+        let range: Vec<usize> = std::env::var("PRECOMPUTE").unwrap_or_else(|_| "16 40".into()).split(' ').map(|v| v.parse().unwrap()).collect();
+        let budget: usize = std::env::var("BUDGET").map(|v| v.parse().unwrap()).unwrap_or(20_000_000);
+        let mut jobs: Vec<(usize, Vec<GroupKind>)> = Vec::new();
+        for n in range[0]..=range[1] {
+            let mut codes = Vec::new();
+            for option in [DrawOption::AllInAction, DrawOption::ForceDoubleOnly, DrawOption::ValidCompositionsOnly] {
+                let option = if n.is_multiple_of(4) { None } else { Some(option) };
+                let layout = group_layout(n, &option);
+                let code = layout_code(&layout);
+                if !codes.contains(&code) {
+                    codes.push(code);
+                    jobs.push((n, layout));
+                }
+            }
+        }
+        jobs.reverse();
+        // results of an earlier run: only better ones are searched
+        let previous: Vec<(usize, u8, usize, String)> = std::env::var("PREVIOUS")
+            .ok()
+            .map(|path| std::fs::read_to_string(path).unwrap())
+            .unwrap_or_default()
+            .lines()
+            .map(|line| {
+                let field = |name: &str| -> usize {
+                    let start = line.find(&format!("{}: ", name)).unwrap() + name.len() + 2;
+                    line[start..].split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap()
+                };
+                (field("players"), field("layout") as u8, field("rounds"), line.to_string())
+            })
+            .collect();
+        let previous = &previous;
+        let jobs = Arc::new(Mutex::new(jobs));
+        let results = Arc::new(Mutex::new(Vec::new()));
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+        std::thread::scope(|scope| {
+            for _ in 0..threads {
+                let jobs = Arc::clone(&jobs);
+                let results = Arc::clone(&results);
+                scope.spawn(move || loop {
+                    let job = jobs.lock().unwrap().pop();
+                    let (n, layout) = match job {
+                        Some(job) => job,
+                        None => break,
+                    };
+                    let max = (n - 1) / 3;
+                    let known = previous.iter().find(|p| p.0 == n && p.1 == layout_code(&layout)).cloned();
+                    let floor = known.as_ref().map_or(0, |p| p.2);
+                    let mut return_known = true;
+                    for rounds in ((floor + 1)..=max).rev() {
+                        let start = std::time::Instant::now();
+                        if let Some((st, base)) = find(n, rounds, &layout, budget) {
+                            let line = format!(
+                                "    BaseRound {{ players: {}, layout: {}, rounds: {}, q: {}, levels: {}, fixed: {}, slots: &{:?} }},",
+                                n,
+                                layout_code(&layout),
+                                rounds,
+                                st.q,
+                                st.levels,
+                                st.fixed,
+                                base
+                            );
+                            eprintln!("{:>3} players layout {:>2}: {:>2} of {:>2} rounds ({} ms)", n, layout_code(&layout), rounds, max, start.elapsed().as_millis());
+                            results.lock().unwrap().push((n, layout_code(&layout), line));
+                            return_known = false;
+                            break;
+                        }
+                    }
+                    if return_known {
+                        if let Some(p) = known {
+                            results.lock().unwrap().push((p.0, p.1, p.3));
+                        }
+                    }
+                });
+            }
+        });
+        let mut results = results.lock().unwrap().clone();
+        results.sort();
+        let out = std::env::var("OUT").unwrap_or_else(|_| "base_rounds.txt".into());
+        std::fs::write(out, results.iter().map(|r| r.2.clone() + "\n").collect::<String>()).unwrap();
     }
 }
