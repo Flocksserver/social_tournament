@@ -12,6 +12,10 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    ignore:
+      # printpdf 0.7 does not build for wasm32-unknown-unknown (the website uses the crate there)
+      - dependency-name: printpdf
+        versions: [">=0.7"]
     groups:
       cargo:
         patterns: ["*"]
