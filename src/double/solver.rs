@@ -37,6 +37,10 @@ const LNS_ROUNDS: usize = 3;
 const ROLE_WEIGHT: i64 = 2;
 /// Weight of a repeated partnership compared to a repeated opponent.
 const PARTNER_WEIGHT: i64 = 3;
+/// Iterations of the balancing after the search, see `balance`.
+const BALANCE_ITERATIONS: usize = 1_000_000;
+/// Weight of the cost against the fairness penalty while balancing.
+const BALANCE_WEIGHT: i64 = 8;
 
 /// How the four slots of a group are used.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -87,7 +91,7 @@ pub(super) enum Role {
 const ROLES: usize = 3;
 
 /// Layout of the groups of one round. The full groups come first.
-fn group_layout(number_of_players: usize, option: &Option<DrawOption>) -> Vec<GroupKind> {
+pub(super) fn group_layout(number_of_players: usize, option: &Option<DrawOption>) -> Vec<GroupKind> {
     let number_of_groups = number_of_players.div_ceil(4);
     let dummies = number_of_groups * 4 - number_of_players;
     let special: Vec<GroupKind> = match (dummies, option.clone().unwrap_or(DrawOption::AllInAction)) {
@@ -180,6 +184,11 @@ struct Schedule {
     /// Slot indices that hold real players. Dummies never move.
     movable: Vec<usize>,
     encounters: PairCounter,
+    /// `repeats[player]`: sum over the other players of `meetings - 1`, kept up to date by
+    /// the annealing (see `recompute_repeats`).
+    repeats: Vec<i64>,
+    /// Repeated encounters every player needs on average, not penalized
+    fair_repeats: i64,
     /// `roles[player * ROLES + role]` counts how often a player had a special role.
     roles: Vec<i64>,
 }
@@ -218,6 +227,8 @@ impl Schedule {
             layout,
             slots,
             encounters: PairCounter::new(number_of_players),
+            repeats: vec![0; number_of_players],
+            fair_repeats: 0,
             roles: vec![0; number_of_players * ROLES],
         };
         for r in 0..schedule.slots.len() {
@@ -236,11 +247,37 @@ impl Schedule {
                 }
             }
         }
+        schedule.recompute_repeats();
         schedule
     }
 
     fn cost(&self) -> i64 {
         self.encounters.repetitions() + self.role_penalty()
+    }
+
+    /// Repeated encounters per player, computed from the encounters.
+    fn player_repeats(&self) -> Vec<i64> {
+        (0..self.number_of_players)
+            .map(|a| (0..self.number_of_players).filter(|&b| b != a).map(|b| (self.encounters.get(a, b) - 1).max(0)).sum())
+            .collect()
+    }
+
+    fn excess(&self, repeats: i64) -> i64 {
+        let e = (repeats - self.fair_repeats).max(0);
+        e * e
+    }
+
+    /// Sum over all players of the square of their repeated encounters beyond the unavoidable
+    /// average: 0 if the repetitions are spread as evenly as possible.
+    fn fairness_penalty(&self) -> i64 {
+        self.player_repeats().iter().map(|&r| self.excess(r)).sum::<i64>()
+    }
+
+    fn recompute_repeats(&mut self) {
+        let meetings: usize = self.layout.iter().filter(|k| k.counts_encounters()).map(|k| k.real_slots() * (k.real_slots() - 1)).sum::<usize>() * self.slots.len();
+        let n = self.number_of_players.max(1);
+        self.fair_repeats = (meetings.div_ceil(n) as i64 - (n as i64 - 1)).max(0);
+        self.repeats = self.player_repeats();
     }
 
     fn role_penalty(&self) -> i64 {
@@ -285,8 +322,9 @@ impl Schedule {
         })
     }
 
-    /// Cost change of moving player `from` out of `slot` and player `to` into it.
-    fn replace_delta(&self, round: usize, slot: usize, from: usize, to: usize) -> i64 {
+    /// Cost change of moving player `from` out of `slot` and player `to` into it. The changes
+    /// of the players' repeated encounters are added to `changes`.
+    fn replace_delta(&self, round: usize, slot: usize, from: usize, to: usize, mut changes: Option<&mut Vec<(usize, i64)>>) -> i64 {
         let g = slot / 4;
         let kind = self.layout[g];
         if !kind.counts_encounters() {
@@ -298,8 +336,35 @@ impl Schedule {
             if x == from || x == to {
                 continue;
             }
-            delta -= self.encounters.get(from, x) - 1;
-            delta += self.encounters.get(to, x);
+            let (leaving, entering) = (self.encounters.get(from, x), self.encounters.get(to, x));
+            delta -= leaving - 1;
+            delta += entering;
+            if let Some(changes) = changes.as_deref_mut() {
+                if leaving >= 2 {
+                    changes.extend([(from, -1), (x, -1)]);
+                }
+                if entering >= 1 {
+                    changes.extend([(to, 1), (x, 1)]);
+                }
+            }
+        }
+        delta
+    }
+
+    /// Change of the fairness penalty for the given changes of repeated encounters.
+    fn fairness_delta(&self, changes: &mut [(usize, i64)]) -> i64 {
+        changes.sort_unstable();
+        let mut delta = 0;
+        let mut i = 0;
+        while i < changes.len() {
+            let player = changes[i].0;
+            let mut d = 0;
+            while i < changes.len() && changes[i].0 == player {
+                d += changes[i].1;
+                i += 1;
+            }
+            let r = self.repeats[player];
+            delta += self.excess(r + d) - self.excess(r);
         }
         delta
     }
@@ -314,6 +379,14 @@ impl Schedule {
             let x = self.slots[round][g * 4 + i];
             if x == from || x == to {
                 continue;
+            }
+            if self.encounters.get(from, x) >= 2 {
+                self.repeats[from] -= 1;
+                self.repeats[x] -= 1;
+            }
+            if self.encounters.get(to, x) >= 1 {
+                self.repeats[to] += 1;
+                self.repeats[x] += 1;
             }
             self.encounters.add(from, x, -1);
             self.encounters.add(to, x, 1);
@@ -341,9 +414,22 @@ impl Schedule {
         let (r1, r2) = (k1.role(s1 % 4), k2.role(s2 % 4));
         let mut delta = self.role_delta(a, r1, r2) + self.role_delta(b, r2, r1);
         if s1 / 4 != s2 / 4 {
-            delta += self.replace_delta(round, s1, a, b) + self.replace_delta(round, s2, b, a);
+            delta += self.replace_delta(round, s1, a, b, None) + self.replace_delta(round, s2, b, a, None);
         }
         delta
+    }
+
+    /// Changes of the cost and of the fairness penalty if two slots of a round swap players.
+    fn swap_deltas(&self, round: usize, s1: usize, s2: usize, changes: &mut Vec<(usize, i64)>) -> (i64, i64) {
+        let (a, b) = (self.slots[round][s1], self.slots[round][s2]);
+        let (k1, k2) = (self.layout[s1 / 4], self.layout[s2 / 4]);
+        let (r1, r2) = (k1.role(s1 % 4), k2.role(s2 % 4));
+        let mut delta = self.role_delta(a, r1, r2) + self.role_delta(b, r2, r1);
+        changes.clear();
+        if s1 / 4 != s2 / 4 {
+            delta += self.replace_delta(round, s1, a, b, Some(changes)) + self.replace_delta(round, s2, b, a, Some(changes));
+        }
+        (delta, self.fairness_delta(changes))
     }
 
     fn apply_swap(&mut self, round: usize, s1: usize, s2: usize) {
@@ -370,6 +456,7 @@ impl Schedule {
 
 /// Simulated annealing over the whole schedule. Returns the best schedule found.
 fn anneal(schedule: &mut Schedule, target: i64, rng: &mut Rng) -> (Vec<Vec<usize>>, i64) {
+    schedule.recompute_repeats();
     let number_of_rounds = schedule.slots.len();
     let mut cost = schedule.cost();
     let mut best_cost = cost;
@@ -410,6 +497,71 @@ fn anneal(schedule: &mut Schedule, target: i64, rng: &mut Rng) -> (Vec<Vec<usize
         }
     }
     (best, best_cost)
+}
+
+/// Spreads unavoidable repeated encounters evenly over the players: annealing of the cost
+/// (weighted `BALANCE_WEIGHT` times) plus the fairness penalty, starting from the finished
+/// schedule; the players with more repeated encounters than the average are moved first, to a
+/// slot with the same role. Returns the best schedule by (cost, fairness penalty), never one
+/// with a higher cost than the start.
+fn balance(schedule: &mut Schedule, rng: &mut Rng) -> Vec<Vec<usize>> {
+    schedule.recompute_repeats();
+    let number_of_rounds = schedule.slots.len();
+    let mut best = schedule.slots.clone();
+    let (mut cost, mut fairness) = (schedule.cost(), schedule.fairness_penalty());
+    let mut best_score = (cost, fairness);
+    if schedule.movable.len() < 2 || number_of_rounds == 0 || fairness == 0 {
+        return best;
+    }
+    let mut position = vec![vec![0; schedule.number_of_players]; number_of_rounds];
+    for (r, round) in schedule.slots.iter().enumerate() {
+        for &s in &schedule.movable {
+            position[r][round[s]] = s;
+        }
+    }
+    let role_of = |schedule: &Schedule, s: usize| schedule.layout[s / 4].role(s % 4);
+    let mut changes = Vec::new();
+    for iteration in 0..BALANCE_ITERATIONS {
+        let progress = iteration as f64 / BALANCE_ITERATIONS as f64;
+        let temperature = 2.0 * (0.05f64 / 2.0).powf(progress);
+        let mut player = rng.below(schedule.number_of_players);
+        for _ in 0..FOCUS_ATTEMPTS {
+            if schedule.repeats[player] > schedule.fair_repeats {
+                break;
+            }
+            player = rng.below(schedule.number_of_players);
+        }
+        let round = rng.below(number_of_rounds);
+        let s1 = position[round][player];
+        let mut s2 = schedule.movable[rng.below(schedule.movable.len())];
+        for _ in 0..FOCUS_ATTEMPTS {
+            if role_of(schedule, s2) == role_of(schedule, s1) {
+                break;
+            }
+            s2 = schedule.movable[rng.below(schedule.movable.len())];
+        }
+        if s1 / 4 == s2 / 4 {
+            continue;
+        }
+        let (delta, fairness_delta) = schedule.swap_deltas(round, s1, s2, &mut changes);
+        let combined = BALANCE_WEIGHT * delta + fairness_delta;
+        if combined <= 0 || rng.unit() < (-(combined as f64) / temperature).exp() {
+            let other = schedule.slots[round][s2];
+            schedule.apply_swap(round, s1, s2);
+            position[round][player] = s2;
+            position[round][other] = s1;
+            cost += delta;
+            fairness += fairness_delta;
+            if (cost, fairness) < best_score {
+                best_score = (cost, fairness);
+                best = schedule.slots.clone();
+                if fairness == 0 {
+                    break;
+                }
+            }
+        }
+    }
+    best
 }
 
 /// Adds (`value = 1`) or removes (`value = -1`) the encounters of the full groups of a round.
@@ -757,6 +909,7 @@ pub(crate) fn solve(number_of_players: usize, number_of_rounds: usize, option: &
         partners * 1_000_000 + cost
     };
     let constructed = known::construct(number_of_players, number_of_rounds, &layout)
+        .or_else(|| rotational::from_table(number_of_players, number_of_rounds, &layout))
         .or_else(|| rotational::construct(number_of_players, number_of_rounds, &layout, &mut construction_rng, &scalar));
     if let Some(slots) = constructed {
         // the construction puts partners into positions 0/1 and 2/3
@@ -773,7 +926,16 @@ pub(crate) fn solve(number_of_players: usize, number_of_rounds: usize, option: &
     if best.as_ref().is_none_or(|(b, _, _)| cost < *b) {
         best = Some((cost, slots, splits));
     }
-    let (_, slots, splits) = best.expect("local search always gives a schedule");
+    let (cost, slots, splits) = best.expect("local search always gives a schedule");
+    let mut schedule = Schedule::from_slots(number_of_players, layout.clone(), slots.clone());
+    let balanced = balance(&mut schedule, &mut rng);
+    if balanced != slots {
+        // the balancing does not look at partners: keep it only if they do not repeat more often
+        let balanced_splits = choose_partners(number_of_players, &layout, &balanced);
+        if evaluate(&balanced, &balanced_splits).0 <= cost {
+            return to_rounds(&layout, &balanced, &balanced_splits);
+        }
+    }
     to_rounds(&layout, &slots, &splits)
 }
 
@@ -964,6 +1126,38 @@ mod tests {
     }
 
     #[test]
+    fn precomputed_base_rounds_are_perfect() {
+        use crate::double::base_rounds::BASE_ROUNDS;
+        for entry in BASE_ROUNDS {
+            let n = entry.players as usize;
+            let options = [None, Some(DrawOption::AllInAction), Some(DrawOption::ForceDoubleOnly), Some(DrawOption::ValidCompositionsOnly)];
+            let layout = options
+                .iter()
+                .map(|o| group_layout(n, o))
+                .find(|l| rotational::layout_code(l) == entry.layout)
+                .expect("layout of the entry exists");
+            let r = entry.rounds as usize;
+            let slots = rotational::from_table(n, r, &layout).expect("entry covers its rounds");
+            let schedule = Schedule::from_slots(n, layout.clone(), slots.clone());
+            // a permutation of all slots in every round
+            for round in &slots {
+                let mut sorted = round.clone();
+                sorted.sort_unstable();
+                assert_eq!(sorted, (0..layout.len() * 4).collect::<Vec<_>>(), "{} players layout {}", n, entry.layout);
+            }
+            assert_eq!(schedule.encounters.repetitions(), 0, "{} players layout {}", n, entry.layout);
+            assert_eq!(schedule.cost(), schedule.minimal_role_penalty(), "roles, {} players layout {}", n, entry.layout);
+            // dummies stay in the special groups
+            for round in &slots {
+                for (g, kind) in layout.iter().enumerate() {
+                    let dummies = round[g * 4..g * 4 + 4].iter().filter(|&&p| p >= n).count();
+                    assert_eq!(dummies, 4 - kind.real_slots(), "{} players layout {}", n, entry.layout);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn perfect_schedule_with_a_three_player_double() {
         // 40 slots with one dummy: every round one double with 3 players, nobody meets twice
         // and nobody plays alone twice.
@@ -981,6 +1175,64 @@ mod tests {
             let s = stats(n, &rounds);
             assert_eq!(s.repeated_partners, 0, "{} players, {} rounds", n, r);
         }
+    }
+
+    #[test]
+    fn incremental_cost_matches_the_full_cost() {
+        let mut rng = Rng(7);
+        for (n, option) in [(24, None), (23, Some(DrawOption::AllInAction)), (22, Some(DrawOption::ForceDoubleOnly))] {
+            let layout = group_layout(n, &option);
+            let mut schedule = Schedule::random(n, 12, layout, &mut rng);
+            schedule.recompute_repeats();
+            let mut cost = schedule.cost();
+            for _ in 0..2_000 {
+                let round = rng.below(12);
+                let s1 = schedule.movable[rng.below(schedule.movable.len())];
+                let s2 = schedule.movable[rng.below(schedule.movable.len())];
+                if s1 == s2 {
+                    continue;
+                }
+                let mut changes = Vec::new();
+                let (delta, fairness_delta) = schedule.swap_deltas(round, s1, s2, &mut changes);
+                assert_eq!(delta, schedule.swap_delta(round, s1, s2));
+                let fairness = schedule.fairness_penalty();
+                cost += delta;
+                schedule.apply_swap(round, s1, s2);
+                assert_eq!(cost, schedule.cost());
+                assert_eq!(fairness + fairness_delta, schedule.fairness_penalty());
+                assert_eq!(schedule.repeats, schedule.player_repeats());
+            }
+        }
+    }
+
+    /// Repeated encounters per player: (min, max).
+    fn repeats_per_player(n: usize, rounds: &[Round]) -> (usize, usize) {
+        let mut met = vec![vec![0usize; n]; n];
+        for round in rounds {
+            for m in &round.matches {
+                if let DoubleMatch { double_a: a, double_b: b } = m {
+                    let players: Vec<usize> = [a.0, a.1, b.0, b.1].into_iter().filter(|&p| p < n).collect();
+                    for i in 0..players.len() {
+                        for j in (i + 1)..players.len() {
+                            met[players[i]][players[j]] += 1;
+                            met[players[j]][players[i]] += 1;
+                        }
+                    }
+                }
+            }
+        }
+        let per: Vec<usize> = met.iter().map(|row| row.iter().map(|c| c.saturating_sub(1)).sum()).collect();
+        (*per.iter().min().unwrap(), *per.iter().max().unwrap())
+    }
+
+    #[test]
+    fn unavoidable_repetitions_are_spread_over_the_players() {
+        // every player meets 3 * 14 = 42 times but there are only 39 others: at least 3 repeated
+        // encounters each, and nobody should get many more than the others
+        let rounds = solve(40, 14, &None);
+        let (min, max) = repeats_per_player(40, &rounds);
+        assert!(min >= 3);
+        assert!(max - min <= 3, "{} .. {}", min, max);
     }
 
     #[test]
