@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.1
+
+### New
+
+- `SocialTournament::statistics()`: quality of a drawn tournament, i.e. repeated encounters
+  (with the unavoidable lower bound), repeated partners, how the repetitions are spread over the
+  players and the byes per player.
+- `SocialTournament::matches()`: the matches as they are played (round, sub-round, table and
+  players), without placeholder players, and `SocialTournament::byes()`: the players without a
+  match in every round. `SocialTournament::player_name()` gives the playing card name of a
+  player. Useful to show the schedule before creating PDFs.
+
 ## 0.9.0
 
 ### New

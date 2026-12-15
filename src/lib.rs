@@ -12,11 +12,13 @@ use thiserror::Error;
 use crate::pdf::language::Language;
 use crate::pdf::referee_sheet::create_referee_sheets;
 use crate::pdf::route_card::{create_route_cards_for_double, create_route_cards_for_single};
+use crate::plan::{PlannedMatch, Statistics};
 
 pub mod single;
 pub mod double;
 pub mod table;
 pub mod pdf;
+pub mod plan;
 
 /// Result type of this crate.
 pub type Result<T> = std::result::Result<T, Error>;
@@ -373,6 +375,79 @@ impl SocialTournament {
         };
         self.pdf = Some(create_referee_sheets(rounds, tables, number_of_players, &draw_option, language));
         Ok(())
+    }
+
+    fn players_and_option(&self) -> (usize, DrawOption) {
+        match &self.config {
+            TournamentConfig::Single { number_of_players, .. } => (*number_of_players, DrawOption::AllInAction),
+            TournamentConfig::Double { number_of_players, draw_option, .. } => {
+                (*number_of_players, draw_option.clone().unwrap_or(DrawOption::AllInAction))
+            }
+        }
+    }
+
+    /// The matches as they are played, ordered by round, sub-round and table, without the
+    /// placeholder players. Make sure you have drawn and distributed before calling this method.
+    ///
+    /// # Example
+    /// ```
+    /// use social_tournament::{SocialTournament, TournamentConfig, TableConfig};
+    ///
+    /// let mut tournament = SocialTournament::new(TournamentConfig::Single {
+    ///     number_of_players: 9,
+    ///     number_of_rounds: 3,
+    ///     table_config: TableConfig { available_tables: 4, distribution_option: None }
+    /// });
+    /// tournament.draw().unwrap();
+    /// tournament.distribute().unwrap();
+    /// let matches = tournament.matches().unwrap();
+    /// // 4 matches in each round, one player has a bye
+    /// assert_eq!(matches.len(), 12);
+    /// assert_eq!(tournament.byes().unwrap().iter().map(|b| b.len()).collect::<Vec<_>>(), vec![1, 1, 1]);
+    /// ```
+    pub fn matches(&self) -> Result<Vec<PlannedMatch>> {
+        let rounds = self.rounds.as_ref().ok_or(Error::NotDrawn)?;
+        let tables = self.tables.as_ref().ok_or(Error::NotDistributed)?;
+        let (number_of_players, draw_option) = self.players_and_option();
+        Ok(plan::planned_matches(rounds, tables, number_of_players, &draw_option))
+    }
+
+    /// The players without a match, for every round. Make sure you have drawn before calling
+    /// this method.
+    pub fn byes(&self) -> Result<Vec<Vec<usize>>> {
+        let rounds = self.rounds.as_ref().ok_or(Error::NotDrawn)?;
+        let (number_of_players, draw_option) = self.players_and_option();
+        Ok(plan::byes(rounds, number_of_players, &draw_option))
+    }
+
+    /// Quality of the drawn tournament: repeated encounters and partners, how they are spread
+    /// over the players, and byes. Make sure you have drawn before calling this method.
+    ///
+    /// # Example
+    /// ```
+    /// use social_tournament::{SocialTournament, TournamentConfig, TableConfig};
+    ///
+    /// let mut tournament = SocialTournament::new(TournamentConfig::Double {
+    ///     number_of_players: 24,
+    ///     number_of_rounds: 7,
+    ///     draw_option: None,
+    ///     table_config: TableConfig { available_tables: 6, distribution_option: None }
+    /// });
+    /// tournament.draw().unwrap();
+    /// let statistics = tournament.statistics().unwrap();
+    /// // nobody meets anybody twice
+    /// assert_eq!(statistics.repeated_encounters, 0);
+    /// ```
+    pub fn statistics(&self) -> Result<Statistics> {
+        let rounds = self.rounds.as_ref().ok_or(Error::NotDrawn)?;
+        let (number_of_players, draw_option) = self.players_and_option();
+        Ok(plan::statistics(rounds, number_of_players, &draw_option))
+    }
+
+    /// The name of a player, the playing card of the route cards (for example "Kreuz Ass").
+    pub fn player_name(&self, player: usize, language: Language) -> String {
+        let (number_of_players, _) = self.players_and_option();
+        pdf::get_player_card(number_of_players, player, language).name
     }
 }
 
