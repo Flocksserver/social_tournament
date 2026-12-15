@@ -1113,15 +1113,18 @@ mod tests {
     }
 
     #[test]
-    fn perfect_schedules_for_31_and_32_players_from_the_known_solution() {
-        let rounds = solve(32, 10, &None);
-        assert_eq!(stats(32, &rounds).repeated_encounters, 0);
+    fn perfect_schedules_from_the_known_solutions() {
         let options = [DrawOption::AllInAction, DrawOption::ForceDoubleOnly, DrawOption::ValidCompositionsOnly];
-        for option in options {
-            let rounds = solve(31, 10, &Some(option.clone()));
-            let s = stats(31, &rounds);
-            assert_eq!(s.repeated_encounters, 0, "{:?}", option);
-            assert!(s.role_spread.iter().all(|&d| d <= 1), "{:?} {:?}", option, s.role_spread);
+        for (players, rounds) in [(32, 10), (44, 14), (56, 18), (68, 22), (80, 26), (92, 29)] {
+            let schedule = solve(players, rounds, &None);
+            assert_eq!(schedule.len(), rounds);
+            assert_eq!(stats(players, &schedule).repeated_encounters, 0, "{players}");
+            for option in &options {
+                let schedule = solve(players - 1, rounds, &Some(option.clone()));
+                let s = stats(players - 1, &schedule);
+                assert_eq!(s.repeated_encounters, 0, "{} {:?}", players - 1, option);
+                assert!(s.role_spread.iter().all(|&d| d <= 1), "{} {:?} {:?}", players - 1, option, s.role_spread);
+            }
         }
     }
 
