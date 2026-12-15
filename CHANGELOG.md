@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.9.0
+
+### New
+
+- Precomputed base rounds for the rotational construction for 16 to 100 players and every
+  `DrawOption`, found by an offline search with hours of computing time. Schedules without any
+  repeated encounter now reach the theoretical maximum of `(players - 1) / 3` rounds for 54 of the
+  148 combinations, for example 64 players with 21 rounds, 72 with 23, 76 with 25, 84 with 27,
+  88 with 29, 96 with 31 and 100 with 33, and 34, 37, 38, 41, 43, 45 and 47 players (0.8.1:
+  between 117 and 299 repeated encounters for 64 to 100 players). These schedules are drawn in
+  milliseconds instead of up to nine seconds, independent of the random seed.
+- Unavoidable repeated encounters are spread more evenly over the players: after the search,
+  a balancing step moves players with more repeated encounters than the average, without
+  increasing the number of repeated encounters or partners.
+
+### Changed
+
+- Different schedules for many player counts, for example the 24-player example in the README.
+
 ## 0.8.1
 
 - 32 players get a schedule without any repeated encounter for up to 10 rounds (0.8.0: 9),
