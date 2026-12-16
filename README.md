@@ -109,8 +109,8 @@ The library combines two methods and keeps the better result:
    round), then rounds are rebuilt with an exact backtracking search, then the partners inside each
    group are chosen.
 
-With the construction, schedules without any repetition reach the theoretical maximum of
-`(players - 1) / 3` rounds for 67 of the 148 combinations of 16 to 100 players and special groups,
+With the constructions, schedules without any repetition reach the theoretical maximum of
+`(players - 1) / 3` rounds for 95 of the 148 combinations of 16 to 100 players and special groups,
 for example for 24, 28, 36, 40, 44, 48, 52, 56, 60, 64, 68, 72, 76, 80, 84, 88, 96 and 100 players
 (24 players: 7 rounds, 40: 13, 100: 33), and stay at most a few rounds below it otherwise. Local
 search alone and the published metaheuristics for the social golfer problem stop several rounds
@@ -123,6 +123,13 @@ becomes the dummy):
 * 44, 56, 68 and 80 players with 14, 18, 22 and 26 rounds (everybody meets everybody but one) and
   92 players with 29 rounds, from the [BoRAT](https://alicemiller2.github.io/borat_git_pages/)
   database of Miller, Valkov and Abel (2025).
+
+The precomputed schedules are used the same way with one player less. With one or two players
+more than a perfect schedule of `4m` players, the extra players are inserted into its rounds:
+each takes the place of a player who has a bye, or one group is split into a single match and a
+3-player double with the extra player. A small local search chooses the groups so that the extra
+players meet nobody twice and byes and single matches go to different players (for 54 and 66
+players with byes for two players some players get two byes).
 With more rounds than that, the construction builds whist tournaments: partners never repeat.
 
 As a result
