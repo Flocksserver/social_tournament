@@ -2,6 +2,7 @@ use crate::Round;
 
 mod base_rounds;
 mod insert;
+mod insertions;
 mod known;
 mod rotational;
 mod solver;
