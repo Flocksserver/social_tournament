@@ -511,6 +511,29 @@ mod tests {
     use crate::{Error, SocialTournament, TableConfig, TournamentConfig};
     use crate::pdf::language::Language;
 
+    /// Smallest and largest number of matches per player in the last sub-round.
+    fn last_sub_round(players: usize, rounds: usize, tables: usize, option: crate::table::DistributionOption) -> (usize, usize) {
+        let mut tournament = SocialTournament::new(TournamentConfig::Double {
+            number_of_players: players,
+            number_of_rounds: rounds,
+            draw_option: None,
+            table_config: TableConfig { available_tables: tables, distribution_option: Some(option) },
+        });
+        tournament.draw().unwrap();
+        tournament.distribute().unwrap();
+        tournament.statistics().unwrap().matches_in_last_sub_round.unwrap()
+    }
+
+    #[test]
+    fn everybody_plays_in_the_last_sub_round_as_evenly_as_possible() {
+        use crate::table::DistributionOption::{Evenly, FillUp};
+        // the best that the groups of these schedules allow, found by trying all assignments
+        assert_eq!(last_sub_round(16, 5, 3, Evenly), (1, 4));
+        assert_eq!(last_sub_round(16, 5, 3, FillUp), (0, 2));
+        let (fewest, most) = last_sub_round(24, 7, 4, Evenly);
+        assert!(most - fewest <= 2, "{fewest}-{most}");
+    }
+
     fn double(available_tables: usize) -> SocialTournament {
         SocialTournament::new(TournamentConfig::Double {
             number_of_players: 8,
