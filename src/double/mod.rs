@@ -1,6 +1,7 @@
 use crate::Round;
 
 mod base_rounds;
+mod insert;
 mod known;
 mod rotational;
 mod solver;

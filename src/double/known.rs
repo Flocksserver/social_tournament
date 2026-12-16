@@ -2,8 +2,10 @@
 //!
 //! Every pair of players meets at most once. They are used for their number of players, and with
 //! one player less (the missing player becomes the dummy of a 3-player double or of the byes).
-//! With fewer rounds the first rounds are taken.
+//! The precomputed base rounds are used with one player less the same way. With fewer rounds
+//! the first rounds are taken.
 
+use super::rotational;
 use super::solver::GroupKind;
 
 /// 32 players, 10 rounds, 8 groups of 4: the solution of the original social golfer problem
@@ -186,26 +188,45 @@ fn known_schedules() -> [Known; 6] {
 /// Slots of all rounds (`slots[round][group * 4 + position]`, partners in positions 0/1 and
 /// 2/3) for the given layout, if a known schedule fits.
 pub(crate) fn construct(number_of_players: usize, rounds: usize, layout: &[GroupKind]) -> Option<Vec<Vec<usize>>> {
-    let slot_count = layout.len() * 4;
-    let known = known_schedules().into_iter().find(|k| k.players == slot_count)?;
+    let known = known_schedules().into_iter().find(|k| k.players == layout.len() * 4)?;
     if rounds == 0 || rounds > known.rounds() {
         return None;
     }
-    let dummies = slot_count - number_of_players;
+    let groups = (0..rounds).map(|r| known.round(r).iter().map(|g| g.map(usize::from)).collect()).collect();
+    with_dummy(number_of_players, layout, groups)
+}
+
+/// Slots of all rounds for a layout with one dummy (a 3-player double or three players with a
+/// bye) from the precomputed perfect base round of one player more: the extra player becomes
+/// the dummy. The table of the layout itself often has fewer perfect rounds, because the
+/// search had to keep the dummy fixed.
+pub(crate) fn from_one_more(number_of_players: usize, rounds: usize, layout: &[GroupKind]) -> Option<Vec<Vec<usize>>> {
+    let slot_count = layout.len() * 4;
+    if slot_count != number_of_players + 1 {
+        return None;
+    }
+    let slots = rotational::from_table(slot_count, rounds, &vec![GroupKind::Full; layout.len()])?;
+    let groups = slots.iter().map(|round| round.chunks(4).map(|g| [g[0], g[1], g[2], g[3]]).collect()).collect();
+    with_dummy(number_of_players, layout, groups)
+}
+
+/// Puts the groups of a perfect schedule for `layout.len() * 4` players into the slots of the
+/// layout: players from `number_of_players` on are dummies.
+fn with_dummy(number_of_players: usize, layout: &[GroupKind], groups: Vec<Vec<[usize; 4]>>) -> Option<Vec<Vec<usize>>> {
+    let dummies = layout.len() * 4 - number_of_players;
     let special = layout.iter().filter(|k| **k != GroupKind::Full).count();
-    // With one dummy (player 31) its group is the special group. With more dummies they would
-    // have to share a group in every round, but in a perfect schedule they meet only once.
+    // With one dummy its group is the special group. With more dummies they would have to share
+    // a group in every round, but in a perfect schedule they meet only once.
     if dummies > 1 || special != dummies || (special == 1 && layout.last().is_some_and(|k| *k == GroupKind::Full)) {
         return None;
     }
     let mut solo = vec![0usize; number_of_players];
-    let slots = (0..rounds)
-        .map(|r| known.round(r))
+    let slots = groups
+        .into_iter()
         .map(|round| {
             let mut full: Vec<[usize; 4]> = Vec::new();
             let mut with_dummy: Option<Vec<usize>> = None;
             for group in round {
-                let group = group.map(usize::from);
                 if group.iter().any(|&p| p >= number_of_players) {
                     with_dummy = Some(group.iter().copied().filter(|&p| p < number_of_players).collect());
                 } else {
