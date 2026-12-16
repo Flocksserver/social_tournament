@@ -5,6 +5,7 @@ mod insert;
 mod insertions;
 mod known;
 mod rotational;
+mod solved;
 mod solver;
 
 /// Draw options take effect only if the number of players is not completely divisible by 4

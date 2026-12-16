@@ -13,6 +13,9 @@
   combinations), 58, 82 and 98 players with byes for two players one round more. The search no
   longer runs when a tournament is drawn, which saves up to a second in the cases where it
   failed.
+- 22 players with a single match: 6 instead of 5 rounds without any repeated encounter, a
+  schedule found with the SAT solver kissat. For the other small cases (17 to 26 players below
+  the maximum) it found nothing within 30 minutes each.
 
 ## 0.11.0
 
