@@ -511,6 +511,56 @@ mod tests {
     use crate::{Error, SocialTournament, TableConfig, TournamentConfig};
     use crate::pdf::language::Language;
 
+    /// Smallest and largest number of matches per player in the last sub-round.
+    fn last_sub_round(players: usize, rounds: usize, tables: usize, option: crate::table::DistributionOption) -> (usize, usize) {
+        let mut tournament = SocialTournament::new(TournamentConfig::Double {
+            number_of_players: players,
+            number_of_rounds: rounds,
+            draw_option: None,
+            table_config: TableConfig { available_tables: tables, distribution_option: Some(option) },
+        });
+        tournament.draw().unwrap();
+        tournament.distribute().unwrap();
+        tournament.statistics().unwrap().matches_in_last_sub_round.unwrap()
+    }
+
+    #[test]
+    fn everybody_plays_in_the_last_sub_round_as_evenly_as_possible() {
+        use crate::table::DistributionOption::{Evenly, FillUp};
+        // the best that the groups of these schedules allow, found by trying all assignments
+        assert_eq!(last_sub_round(16, 5, 3, Evenly), (1, 4));
+        assert_eq!(last_sub_round(16, 5, 3, FillUp), (0, 2));
+        let (fewest, most) = last_sub_round(24, 7, 4, Evenly);
+        assert!(most - fewest <= 2, "{fewest}-{most}");
+    }
+
+    #[test]
+    fn perfect_schedules_from_one_player_more_or_less() {
+        use crate::double::DrawOption::{AllInAction, ForceDoubleOnly};
+        // (players, rounds, option, most byes): the maximum of (players - 1) / 3 rounds
+        for (players, rounds, option, most_byes) in [
+            // one player less than a precomputed schedule: 3-player double, byes for 3 players
+            (47, 15, AllInAction, 0),
+            (59, 19, ForceDoubleOnly, 1),
+            // one or two players more: byes, single match and 3-player double
+            (41, 13, ForceDoubleOnly, 1),
+            (57, 18, AllInAction, 0),
+            (54, 17, ForceDoubleOnly, 2),
+        ] {
+            let mut tournament = SocialTournament::new(TournamentConfig::Double {
+                number_of_players: players,
+                number_of_rounds: rounds,
+                draw_option: Some(option),
+                table_config: TableConfig { available_tables: players, distribution_option: None },
+            });
+            tournament.draw().unwrap();
+            let statistics = tournament.statistics().unwrap();
+            assert_eq!(statistics.repeated_encounters, 0, "{players} players, {rounds} rounds");
+            assert_eq!(statistics.repeated_partners, 0, "{players} players, {rounds} rounds");
+            assert!(statistics.most_byes <= most_byes, "{players} players: {statistics:?}");
+        }
+    }
+
     fn double(available_tables: usize) -> SocialTournament {
         SocialTournament::new(TournamentConfig::Double {
             number_of_players: 8,

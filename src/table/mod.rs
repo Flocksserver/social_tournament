@@ -102,11 +102,11 @@ fn even_out(played: &[Vec<(usize, Vec<usize>)>], sub_rounds: &mut [Vec<usize>], 
 
     let mut rng = Xorshift(0x9E37_79B9_7F4A_7C15);
     let mut cost: i64 = w.iter().map(|&x| square(x)).sum();
-    // the most even: smallest sum of squares, then smallest difference between the players who
-    // wait least and most, then fewest players who wait much
+    // the most even: smallest difference between the players who wait least and most (what the
+    // statistics show), then smallest sum of squares, then fewest players who wait much
     let key = |w: &[i64], cost: i64| -> (i64, i64, i64) {
         let spread = w.iter().max().unwrap_or(&0) - w.iter().min().unwrap_or(&0);
-        (cost, spread, w.iter().map(|&x| unevenness(x)).sum())
+        (spread, cost, w.iter().map(|&x| unevenness(x)).sum())
     };
     let mut best = (key(&w, cost), sub_rounds.to_vec());
     let iterations = (played.iter().map(|r| r.len()).sum::<usize>() * 2_000).min(400_000);
@@ -122,11 +122,9 @@ fn even_out(played: &[Vec<(usize, Vec<usize>)>], sub_rounds: &mut [Vec<usize>], 
         if change <= 0 || rng.unit() < (-(change as f64) / temperature).exp() {
             swap(&mut w, sub_rounds, r, a, b, d);
             cost += change;
-            if cost <= best.0 .0 {
-                let current = key(&w, cost);
-                if current < best.0 {
-                    best = (current, sub_rounds.to_vec());
-                }
+            let current = key(&w, cost);
+            if current < best.0 {
+                best = (current, sub_rounds.to_vec());
             }
         }
     }
@@ -138,7 +136,9 @@ fn even_out(played: &[Vec<(usize, Vec<usize>)>], sub_rounds: &mut [Vec<usize>], 
         }
     }
 
-    // the swaps that still help the players who wait most
+    // the swaps that still help
+    let mut cost: i64 = w.iter().map(|&x| square(x)).sum();
+    let mut current = key(&w, cost);
     let mut improved = true;
     while improved {
         improved = false;
@@ -146,9 +146,18 @@ fn even_out(played: &[Vec<(usize, Vec<usize>)>], sub_rounds: &mut [Vec<usize>], 
             for a in 0..played[r].len() {
                 for b in (a + 1)..played[r].len() {
                     let d = sub_rounds[r][b] as i64 - sub_rounds[r][a] as i64;
-                    if d != 0 && delta(&w, &played[r][a].1, d, unevenness) + delta(&w, &played[r][b].1, -d, unevenness) < 0 {
-                        swap(&mut w, sub_rounds, r, a, b, d);
+                    if d == 0 {
+                        continue;
+                    }
+                    let change = delta(&w, &played[r][a].1, d, square) + delta(&w, &played[r][b].1, -d, square);
+                    swap(&mut w, sub_rounds, r, a, b, d);
+                    let next = key(&w, cost + change);
+                    if next < current {
+                        cost += change;
+                        current = next;
                         improved = true;
+                    } else {
+                        swap(&mut w, sub_rounds, r, a, b, -d);
                     }
                 }
             }
