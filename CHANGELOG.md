@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.10.2
+
+### Changed
+
+- The sub-rounds are first evened out by the difference between the players with the fewest
+  and the most matches in the last sub-round (what the statistics show), then by the sum of
+  squares. 16 players, 5 rounds, 3 tables, evenly: 1 to 4 matches instead of 0 to 4, the best
+  these groups allow; 24 players, 7 rounds, 4 tables, evenly: 2 to 4 instead of 2 to 5.
+
 ## 0.10.1
 
 ### Changed
