@@ -17,7 +17,7 @@
 //! The solver is deterministic (fixed seed) and does not depend on a clock, so it runs on
 //! `wasm32-unknown-unknown` as well.
 
-use crate::double::{known, rotational};
+use crate::double::{insert, known, rotational};
 use crate::double::DrawOption;
 use crate::Match::DoubleMatch;
 use crate::{Match, Round};
@@ -910,6 +910,8 @@ pub(crate) fn solve(number_of_players: usize, number_of_rounds: usize, option: &
     };
     let constructed = known::construct(number_of_players, number_of_rounds, &layout)
         .or_else(|| rotational::from_table(number_of_players, number_of_rounds, &layout))
+        .or_else(|| known::from_one_more(number_of_players, number_of_rounds, &layout))
+        .or_else(|| insert::construct(number_of_players, number_of_rounds, &layout))
         .or_else(|| rotational::construct(number_of_players, number_of_rounds, &layout, &mut construction_rng, &scalar));
     if let Some(slots) = constructed {
         // the construction puts partners into positions 0/1 and 2/3

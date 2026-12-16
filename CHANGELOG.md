@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.11.0
+
+### Added
+
+- More double tournaments without any repeated encounter: 95 instead of 67 of the 148
+  combinations of 16 to 100 players and special groups reach the maximum of
+  `(players - 1) / 3` rounds.
+  - With a 3-player double or byes for three players, the precomputed perfect schedule of one
+    player more is used, the extra player becomes the dummy (47, 59, 71, 83 and 95 players).
+  - With one or two players more than a perfect schedule of `4m` players, the extra players are
+    inserted into its rounds: they take the place of players who have a bye, or one group is
+    split into a single match and a 3-player double with the extra player (41, 45, 53, 54, 57,
+    65, 66, 69, 77, 81 and 89 players). Several other cases get one or two rounds more without
+    repetition (for example 73, 85, 93 and 97 players).
+
+### Changed
+
+- The sub-rounds are first evened out by the difference between the players with the fewest
+  and the most matches in the last sub-round (what the statistics show), then by the sum of
+  squares. 16 players, 5 rounds, 3 tables, evenly: 1 to 4 matches instead of 0 to 4, the best
+  these groups allow; 24 players, 7 rounds, 4 tables, evenly: 2 to 4 instead of 2 to 5.
+
 ## 0.10.1
 
 ### Changed
