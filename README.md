@@ -132,7 +132,8 @@ players take the places of two players who never meet in the schedule of `4m` pl
 two play the single match (this needs a schedule with fewer than its maximum rounds). A small
 local search chooses the groups so that the extra players meet nobody twice and byes and single
 matches go to different players, else to at most two each. It needs up to minutes, so it ran
-offline and its choices are part of the library as well.
+offline and its choices are part of the library as well. For 22 players with a single match the
+library contains a schedule with 6 rounds found by the SAT solver kissat.
 With more rounds than that, the construction builds whist tournaments: partners never repeat.
 
 As a result
