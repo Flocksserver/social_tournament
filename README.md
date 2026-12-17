@@ -110,7 +110,7 @@ The library combines two methods and keeps the better result:
    group are chosen.
 
 With the constructions, schedules without any repetition reach the theoretical maximum of
-`(players - 1) / 3` rounds for 95 of the 148 combinations of 16 to 100 players and special groups,
+`(players - 1) / 3` rounds for 96 of the 148 combinations of 16 to 100 players and special groups,
 for example for 24, 28, 36, 40, 44, 48, 52, 56, 60, 64, 68, 72, 76, 80, 84, 88, 96 and 100 players
 (24 players: 7 rounds, 40: 13, 100: 33), and stay at most a few rounds below it otherwise. Local
 search alone and the published metaheuristics for the social golfer problem stop several rounds
@@ -127,9 +127,13 @@ becomes the dummy):
 The precomputed schedules are used the same way with one player less. With one or two players
 more than a perfect schedule of `4m` players, the extra players are inserted into its rounds:
 each takes the place of a player who has a bye, or one group is split into a single match and a
-3-player double with the extra player. A small local search chooses the groups so that the extra
-players meet nobody twice and byes and single matches go to different players (for 54 and 66
-players with byes for two players some players get two byes).
+3-player double with the extra player. With a single match for `4m + 2` players, the two extra
+players take the places of two players who never meet in the schedule of `4m` players, and those
+two play the single match (this needs a schedule with fewer than its maximum rounds). A small
+local search chooses the groups so that the extra players meet nobody twice and byes and single
+matches go to different players, else to at most two each. It needs up to minutes, so it ran
+offline and its choices are part of the library as well. For 22 players with a single match the
+library contains a schedule with 6 rounds found by the SAT solver kissat.
 With more rounds than that, the construction builds whist tournaments: partners never repeat.
 
 As a result

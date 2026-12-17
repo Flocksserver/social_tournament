@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.11.1
+
+### Changed
+
+- Single match for `4m + 2` players: the two extra players are inserted into the perfect
+  schedule of `4m` players, the two players they replace play the single match. 74, 82, 86 and
+  98 players get one or two rounds more without any repeated encounter (98 players: 31 instead
+  of 29 rounds).
+- The insertions of extra players are searched offline with a much larger budget and stored in
+  the library: 78 players with byes for two players reach the maximum of 25 rounds (96 of 148
+  combinations), 58, 82 and 98 players with byes for two players one round more. The search no
+  longer runs when a tournament is drawn, which saves up to a second in the cases where it
+  failed.
+- 22 players with a single match: 6 instead of 5 rounds without any repeated encounter, a
+  schedule found with the SAT solver kissat. For the other small cases (17 to 26 players below
+  the maximum) it found nothing within 30 minutes each.
+
 ## 0.11.0
 
 ### Added
