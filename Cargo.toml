@@ -11,6 +11,6 @@ keywords = ["tournament", "sport", "social", "double", "tabletennis"]
 exclude = ["sample.pdf", "sample_referee_sheets.pdf", ".github", "Makefile", "*.iml"]
 
 [dependencies]
-round_robin_tournament = "0.3.1"
+round_robin_tournament = "0.4.0"
 thiserror = "2.0"
 printpdf = { version = "0.6", default-features = false, features = ["embedded_images"] }
